@@ -1,0 +1,375 @@
+#!/bin/bash
+
+# Manages UPnP IGD port forwards on the LAN router for the Bedrock server.
+#
+# Usage:
+#   upnp-ports external-ip   Print the router's external (WAN) IPv4 address
+#   upnp-ports ports         Print the forwards that would be requested, one "PROTO public local" per line
+#   upnp-ports add           Remove forwards left by a previous run, then add the current ones
+#   upnp-ports renew         Loop forever, re-adding the forwards before their lease runs out
+#   upnp-ports delete        Remove the forwards that were added
+#   upnp-ports list          List all forwards on the router
+#
+# The ports are read from server.properties in the current directory:
+#   transport=nethernet (the default from BDS 1.26.50): TCP server-port and every UDP port of server-udp-ports
+#   transport=raknet (the only transport before 1.26.50): UDP server-port (server-port-v6 is IPv6, which is not NATed)
+#
+# Environment:
+#   UPNP_URL            Root description URL of the router, e.g. http://192.168.1.1:5000/rootDesc.xml.
+#                       Skips SSDP discovery, which does not reach the LAN from a Docker bridge network.
+#   UPNP_INTERNAL_IP    LAN address to forward to. Default: the address upnpc uses to reach the router.
+#                       With a Docker bridge network, set this to the LAN address of the Docker host.
+#   UPNP_LEASE          Lease of each forward in seconds (default 3600, 0 = permanent).
+#   UPNP_DESCRIPTION    Description shown in the router (default "minecraft-bedrock <hostname>").
+#   BDS_VERSION         BDS version, used to pick the transport when server.properties does not set it.
+#   UPNP_STATE_FILE     Where the added forwards are recorded (default $HOME/.upnp-mappings).
+
+set -o pipefail
+
+: "${UPNP_LEASE:=3600}"
+: "${UPNP_DESCRIPTION:=minecraft-bedrock ${HOSTNAME:-$(cat /etc/hostname 2>/dev/null)}}"
+: "${UPNP_STATE_FILE:=${HOME:-/data}/.upnp-mappings}"
+: "${UPNP_TIMEOUT:=30}"
+: "${SERVER_PROPERTIES:=server.properties}"
+
+function logInfo() {
+  echo "INFO [upnp] $*"
+}
+
+function logWarn() {
+  echo "WARN [upnp] $*" >&2
+}
+
+function logError() {
+  echo "ERROR [upnp] $*" >&2
+}
+
+function isPrivateIPv4() {
+  local ip=$1
+  [[ -z $ip || $ip == 0.0.0.0 ]] && return 0
+  [[ $ip =~ ^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.) ]]
+}
+
+# Runs upnpc with a timeout so that an unreachable router cannot stall startup.
+function upnpc_() {
+  timeout "$UPNP_TIMEOUT" upnpc "$@" 2>&1
+}
+
+# Sets ROOT_URL, LAN_IP and EXTERNAL_IP, discovering the router unless UPNP_URL is set.
+function discover() {
+  [[ -n $ROOT_URL ]] && return 0
+
+  local out
+  if [[ -n $UPNP_URL ]]; then
+    out=$(upnpc_ -u "$UPNP_URL" -s)
+  else
+    out=$(upnpc_ -s)
+  fi
+  local rc=$?
+
+  if ((rc != 0)) || ! grep -q 'IGD' <<<"$out"; then
+    if [[ -n $UPNP_URL ]]; then
+      logError "unable to reach a UPnP router at UPNP_URL=$UPNP_URL"
+    else
+      logError "no UPnP router found on the network."
+      logError "SSDP discovery only works with network_mode: host (or macvlan)."
+      logError "With a Docker bridge network, set UPNP_URL to the router's root description URL and UPNP_INTERNAL_IP to the Docker host's LAN address."
+    fi
+    [[ -n $DEBUG && ${DEBUG,,} == true ]] && echo "$out" >&2
+    return 1
+  fi
+
+  if [[ -n $UPNP_URL ]]; then
+    ROOT_URL=$UPNP_URL
+  else
+    # pick the desc: line belonging to an InternetGatewayDevice, falling back to the first one
+    ROOT_URL=$(awk '/^ *desc:/ {d=$2} /^ *st:.*InternetGatewayDevice/ && d {print d; exit}' <<<"$out")
+    [[ -z $ROOT_URL ]] && ROOT_URL=$(awk '/^ *desc:/ {print $2; exit}' <<<"$out")
+  fi
+  LAN_IP=$(sed -n 's/^Local LAN ip address *: *//p' <<<"$out" | head -1)
+  EXTERNAL_IP=$(sed -n 's/^ExternalIPAddress *= *//p' <<<"$out" | head -1)
+
+  if grep -q 'not connected' <<<"$out"; then
+    logWarn "the router reports that its internet connection is down"
+  fi
+  return 0
+}
+
+function internalIp() {
+  echo "${UPNP_INTERNAL_IP:-$LAN_IP}"
+}
+
+function warnIfNotPublic() {
+  if isPrivateIPv4 "$EXTERNAL_IP"; then
+    logWarn "the router's external address '${EXTERNAL_IP}' is not a public address."
+    logWarn "This means carrier-grade NAT or a second router in front of it; players on the internet will not be able to connect through UPnP alone."
+  fi
+}
+
+function prop() {
+  local key=$1 default=$2 value=
+  if [[ -f $SERVER_PROPERTIES ]]; then
+    value=$(sed -n "s/^${key}=//p" "$SERVER_PROPERTIES" | tail -1 | tr -d '\r[:space:]')
+  fi
+  echo "${value:-$default}"
+}
+
+# Expands "start[-end]" into START and END
+function parseRange() {
+  local r=$1
+  if [[ $r =~ ^([0-9]+)-([0-9]+)$ ]]; then
+    START=$((10#${BASH_REMATCH[1]})) END=$((10#${BASH_REMATCH[2]}))
+  elif [[ $r =~ ^[0-9]+$ ]]; then
+    START=$((10#$r)) END=$((10#$r))
+  else
+    return 1
+  fi
+  ((START >= 1 && END <= 65535 && START <= END))
+}
+
+# Prints "public local" pairs for a server-udp-ports value. Supported forms:
+#   19400  19400-19500  21200-21300:19400-19500  1.2.3.4:19489:19489  [2001:db8::1]:21200-21300:19400-19500
+function expandUdpPorts() {
+  local spec=$1 parts
+  spec=${spec//[[:space:]]/}
+  if [[ $spec == \[* ]]; then
+    spec=${spec#*]:}
+  else
+    IFS=: read -ra parts <<<"$spec"
+    case ${#parts[@]} in
+      1 | 2) ;;
+      3) spec="${parts[1]}:${parts[2]}" ;;
+      *)
+        logError "unable to parse server-udp-ports=$1"
+        return 1
+        ;;
+    esac
+  fi
+
+  local pub=${spec%%:*} loc=${spec#*:}
+  local pubStart pubEnd locStart locEnd
+  if ! parseRange "$pub"; then
+    logError "unable to parse server-udp-ports=$1"
+    return 1
+  fi
+  pubStart=$START pubEnd=$END
+  if ! parseRange "$loc"; then
+    logError "unable to parse server-udp-ports=$1"
+    return 1
+  fi
+  locStart=$START locEnd=$END
+  if ((pubEnd - pubStart != locEnd - locStart)); then
+    logError "public and local ranges of server-udp-ports=$1 have different lengths"
+    return 1
+  fi
+
+  local i
+  for ((i = 0; i <= pubEnd - pubStart; i++)); do
+    echo "$((pubStart + i)) $((locStart + i))"
+  done
+}
+
+# Prints the forwards to request as "PROTO public local"
+function desiredPorts() {
+  local serverPort transport udpPorts
+  serverPort=$(prop server-port "${SERVER_PORT:-19132}")
+  udpPorts=$(prop server-udp-ports "$SERVER_UDP_PORTS")
+  transport=$(prop transport "$TRANSPORT")
+  if [[ -z $transport ]]; then
+    # BDS 1.26.50 and later default to NetherNet; earlier versions only have RakNet
+    if [[ $BDS_VERSION =~ ^[0-9]+(\.[0-9]+)*$ ]] &&
+      [[ $(printf '%s\n' "$BDS_VERSION" 1.26.50 | sort -V | head -1) != 1.26.50 ]]; then
+      transport=raknet
+    else
+      transport=nethernet
+    fi
+  fi
+
+  if [[ ! $serverPort =~ ^[0-9]+$ ]]; then
+    logError "invalid server-port: $serverPort"
+    return 1
+  fi
+
+  if [[ ${transport,,} == raknet ]]; then
+    echo "UDP $serverPort $serverPort"
+    return 0
+  fi
+
+  echo "TCP $serverPort $serverPort"
+  if [[ -z $udpPorts ]]; then
+    logWarn "server-udp-ports (SERVER_UDP_PORTS) is not set, so BDS picks random UDP ports that cannot be forwarded."
+    logWarn "Set SERVER_UDP_PORTS to a fixed range, for example \"<upnp_ip>:19140-19155:19140-19155\"."
+    return 0
+  fi
+  local pairs
+  pairs=$(expandUdpPorts "$udpPorts") || return 1
+  sed 's/^/UDP /' <<<"$pairs"
+}
+
+# Adds one forward. Returns 0 when added, 1 otherwise.
+function addOne() {
+  local proto=$1 pub=$2 loc=$3 ip out rc
+  ip=$(internalIp)
+  out=$(upnpc_ -u "$ROOT_URL" -e "$UPNP_DESCRIPTION" -a "$ip" "$loc" "$pub" "$proto" "$UPNP_LEASE")
+  rc=$?
+  if ((rc != 0)) && grep -q 'code 725' <<<"$out"; then
+    # OnlyPermanentLeasesSupported
+    logWarn "router only supports permanent forwards; $proto $pub will stay open if the container is killed"
+    out=$(upnpc_ -u "$ROOT_URL" -e "$UPNP_DESCRIPTION" -a "$ip" "$loc" "$pub" "$proto" 0)
+    rc=$?
+  fi
+  if ((rc == 0)) && grep -q 'is redirected' <<<"$out"; then
+    return 0
+  fi
+  local reason
+  reason=$(grep -m1 -E 'failed|error' <<<"$out")
+  logWarn "failed to forward $proto $pub -> $ip:$loc${reason:+: $reason}"
+  if [[ $reason == *"code 606"* && -z $WARNED_606 ]]; then
+    WARNED_606=1
+    logWarn "the router only accepts forwards to the address that requests them; check UPNP_INTERNAL_IP"
+  fi
+  return 1
+}
+
+function deleteOne() {
+  local proto=$1 pub=$2
+  upnpc_ -u "$ROOT_URL" -d "$pub" "$proto" >/dev/null
+}
+
+function recordState() {
+  # $@ lines "PROTO public local"
+  {
+    [[ -f $UPNP_STATE_FILE ]] && grep -v '^#' "$UPNP_STATE_FILE"
+    printf '%s\n' "$@"
+  } | sort -u | grep -v '^$' >"$UPNP_STATE_FILE.tmp" && mv "$UPNP_STATE_FILE.tmp" "$UPNP_STATE_FILE"
+}
+
+function deleteRecorded() {
+  [[ -f $UPNP_STATE_FILE ]] || return 0
+  local proto pub loc count=0
+  while read -r proto pub loc; do
+    [[ -z $proto || $proto == \#* ]] && continue
+    deleteOne "$proto" "$pub" && count=$((count + 1))
+  done <"$UPNP_STATE_FILE"
+  rm -f "$UPNP_STATE_FILE"
+  ((count > 0)) && logInfo "removed $count forward(s) from the router"
+  return 0
+}
+
+# Adds all desired forwards. Exit codes: 0 all added, 1 some failed, 2 none added
+function addAll() {
+  local quiet=$1 desired proto pub loc added=() failed=0
+  desired=$(desiredPorts) || return 2
+  while read -r proto pub loc; do
+    [[ -z $proto ]] && continue
+    if addOne "$proto" "$pub" "$loc"; then
+      added+=("$proto $pub $loc")
+    else
+      failed=$((failed + 1))
+    fi
+  done <<<"$desired"
+
+  ((${#added[@]} > 0)) && recordState "${added[@]}"
+
+  if [[ -z $quiet && ${#added[@]} == 0 ]]; then
+    logError "the router did not accept any port forwards"
+  elif [[ -z $quiet ]]; then
+    local summary
+    summary=$(printf '%s\n' "${added[@]}" | awk '{ print $1 " " $2 (($2 != $3) ? "->" $3 : "") }' | paste -sd, - | sed 's/,/, /g')
+    logInfo "forwarded ${#added[@]} port(s) from ${EXTERNAL_IP:-the router} to $(internalIp) with lease ${UPNP_LEASE}s: ${summary}"
+  fi
+  ((${#added[@]} == 0)) && return 2
+  ((failed > 0)) && return 1
+  return 0
+}
+
+function cmdAdd() {
+  discover || return 2
+  warnIfNotPublic
+  if [[ -z $(internalIp) ]]; then
+    logError "unable to determine the LAN address to forward to; set UPNP_INTERNAL_IP"
+    return 2
+  fi
+  if [[ -z $UPNP_INTERNAL_IP && -n $UPNP_URL && $LAN_IP =~ ^172\.(1[6-9]|2[0-9]|3[01])\. ]]; then
+    logWarn "forwarding to $LAN_IP, which looks like a Docker bridge address; set UPNP_INTERNAL_IP to the Docker host's LAN address"
+  fi
+  # forwards left behind by a container that was killed before it could clean up
+  deleteRecorded
+  addAll
+}
+
+function cmdRenew() {
+  discover || return 2
+  local interval lastIp=$EXTERNAL_IP sleepPid
+  if ((UPNP_LEASE > 0)); then
+    interval=$((UPNP_LEASE / 2))
+    ((interval < 30)) && interval=30
+  else
+    # permanent forwards are still lost when the router restarts
+    interval=1800
+  fi
+
+  trap '[[ -n $sleepPid ]] && kill "$sleepPid" 2>/dev/null; exit 0' TERM INT
+
+  while true; do
+    sleep "$interval" &
+    sleepPid=$!
+    wait "$sleepPid"
+    sleepPid=
+
+    local out newIp
+    if out=$(upnpc_ -u "$ROOT_URL" -s); then
+      newIp=$(sed -n 's/^ExternalIPAddress *= *//p' <<<"$out" | head -1)
+      if [[ -n $newIp && -n $lastIp && $newIp != "$lastIp" ]]; then
+        logWarn "the router's external address changed from $lastIp to $newIp; restart the container if SERVER_UDP_PORTS uses <upnp_ip>"
+      fi
+      [[ -n $newIp ]] && lastIp=$newIp
+    fi
+
+    addAll quiet
+    case $? in
+      1) logWarn "some forwards could not be renewed" ;;
+      2) logWarn "no forwards could be renewed" ;;
+    esac
+  done
+}
+
+function cmdDelete() {
+  if [[ ! -f $UPNP_STATE_FILE ]]; then
+    return 0
+  fi
+  discover || return 1
+  deleteRecorded
+}
+
+case "$1" in
+  external-ip)
+    discover || exit 1
+    warnIfNotPublic
+    if [[ -z $EXTERNAL_IP ]]; then
+      logError "the router did not report an external address"
+      exit 1
+    fi
+    echo "$EXTERNAL_IP"
+    ;;
+  ports)
+    desiredPorts
+    ;;
+  add)
+    cmdAdd
+    ;;
+  renew)
+    cmdRenew
+    ;;
+  delete)
+    cmdDelete
+    ;;
+  list)
+    discover || exit 1
+    upnpc_ -u "$ROOT_URL" -l | sed -n '/^ *i protocol/,$p'
+    ;;
+  *)
+    sed -n '3,12s/^# \{0,1\}//p' "$0" >&2
+    exit 64
+    ;;
+esac

@@ -1,0 +1,22 @@
+# Opens the server's ports on the LAN router with UPnP while the container runs.
+# See "UPnP port forwarding" in the README.
+services:
+  bds:
+    image: itzg/minecraft-bedrock-server
+    # SSDP discovery of the router needs the host network (or macvlan).
+    # With network_mode: host, no "ports:" section is needed.
+    network_mode: host
+    environment:
+      EULA: "TRUE"
+      ENABLE_UPNP: "true"
+      # <upnp_ip> is replaced by the router's external address at startup
+      SERVER_UDP_PORTS: "<upnp_ip>:19140-19155:19140-19155"
+      ALLOW_LIST_USERS: "Your Gamertag"
+    # leave time for the world save and for removing the forwards
+    stop_grace_period: 30s
+    volumes:
+      - data:/data
+    stdin_open: true
+    tty: true
+volumes:
+  data:

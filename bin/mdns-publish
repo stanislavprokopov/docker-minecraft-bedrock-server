@@ -1,0 +1,249 @@
+#!/bin/bash
+
+# Publishes <name>.local on the LAN through the host's Avahi daemon (mDNS), pointing to the server's IPv4 address.
+#
+# Usage:
+#   mdns-publish names   Print the names that would be published
+#   mdns-publish ip      Print the address that the names point to
+#   mdns-publish check   Check that Avahi is reachable and that no other device uses the names
+#   mdns-publish run     Publish the names and keep them published until stopped
+#
+# Avahi removes the names as soon as this process stops, even when it is killed.
+#
+# Requires the host's D-Bus system socket mounted at /var/run/dbus/system_bus_socket and
+# avahi-daemon running on the host. The host's D-Bus only accepts user IDs that exist on the host.
+#
+# Environment:
+#   MDNS_NAME    Comma separated names to publish (default: server-name from server.properties, e.g.
+#                "My Server" -> my-server.local)
+#   MDNS_IP      IPv4 address the names point to (default: address of the interface with the default route).
+#                With a Docker bridge network, set it to the Docker host's LAN address.
+
+set -o pipefail
+
+: "${SERVER_PROPERTIES:=server.properties}"
+: "${MDNS_DBUS_SOCKET:=/var/run/dbus/system_bus_socket}"
+
+function logInfo() {
+  echo "INFO [mdns] $*"
+}
+
+function logWarn() {
+  echo "WARN [mdns] $*" >&2
+}
+
+function logError() {
+  echo "ERROR [mdns] $*" >&2
+}
+
+# Turns free text into a host name label: "§aMy Cool Server!" -> my-cool-server
+function sanitizeName() {
+  local n=$1
+  # drop color codes, transliterate accents (Café -> Cafe) and drop apostrophes (Steve's -> steves)
+  n=$(sed -E 's/§.//g' <<<"$n" | LC_ALL=C.UTF-8 iconv -c -f UTF-8 -t ASCII//TRANSLIT 2>/dev/null | tr -d "'\"" | tr '[:upper:]' '[:lower:]')
+  n=${n%.local}
+  n=$(sed -E 's/[^a-z0-9.]+/-/g; s/-*\.-*/./g; s/\.+/./g; s/^[-.]+//; s/[-.]+$//' <<<"$n")
+  # each label at most 63 characters
+  n=$(awk -F. -v OFS=. '{ for (i = 1; i <= NF; i++) { $i = substr($i, 1, 63); sub(/-+$/, "", $i) } print }' <<<"$n")
+  echo "$n"
+}
+
+function names() {
+  local spec=$MDNS_NAME
+  if [[ -z $spec && -f $SERVER_PROPERTIES ]]; then
+    spec=$(sed -n 's/^server-name=//p' "$SERVER_PROPERTIES" | tail -1 | tr -d '\r')
+  fi
+  : "${spec:=${SERVER_NAME:-minecraft}}"
+
+  local raw n
+  IFS=',' read -ra raw <<<"$spec"
+  for n in "${raw[@]}"; do
+    n=$(sanitizeName "$n")
+    [[ -n $n ]] && echo "$n.local"
+  done | awk '!seen[$0]++' | grep . || echo "minecraft.local"
+}
+
+function hexToIp() {
+  local h=$1
+  # /proc/net/route stores addresses as little-endian hex
+  printf '%d.%d.%d.%d' "0x${h:6:2}" "0x${h:4:2}" "0x${h:2:2}" "0x${h:0:2}"
+}
+
+function ipToInt() {
+  local IFS=. a b c d
+  read -r a b c d <<<"$1"
+  echo $(((a << 24) | (b << 16) | (c << 8) | d))
+}
+
+# Prints the IPv4 address of the interface that has the default route
+function detectIp() {
+  local iface
+  iface=$(awk '$2 == "00000000" && $8 == "00000000" { print $1; exit }' /proc/net/route 2>/dev/null)
+  [[ -z $iface ]] && return 1
+
+  # local addresses of all interfaces
+  local addrs
+  addrs=$(awk '/32 host LOCAL/ { print prev } { prev = $2 }' /proc/net/fib_trie 2>/dev/null | grep -v '^127\.' | sort -u)
+  [[ -z $addrs ]] && return 1
+
+  # pick the address that is inside one of the networks routed through that interface
+  local dest mask net m a
+  while read -r _ dest _ _ _ _ _ mask _; do
+    [[ $dest == 00000000 ]] && continue
+    net=$(ipToInt "$(hexToIp "$dest")")
+    m=$(ipToInt "$(hexToIp "$mask")")
+    for a in $addrs; do
+      if ((($(ipToInt "$a") & m) == net)); then
+        echo "$a"
+        return 0
+      fi
+    done
+  done < <(awk -v i="$iface" '$1 == i' /proc/net/route)
+  return 1
+}
+
+function mdnsIp() {
+  if [[ -n $MDNS_IP ]]; then
+    echo "$MDNS_IP"
+  else
+    detectIp
+  fi
+}
+
+# Explains an avahi client error message
+function explainClientError() {
+  local msg=$1
+  case $msg in
+    *"Daemon not running"*)
+      logError "avahi-daemon is not running on the host. Install and start it, e.g. 'sudo apt install avahi-daemon'."
+      ;;
+    *"D-Bus error"* | *"Access denied"* | *"Not permitted"* | *"permission"*)
+      logError "the host's D-Bus refused the connection from this container's user (UID $(id -u))."
+      logError "The UID must exist as a user on the host: check with 'getent passwd $(id -u)' on the host,"
+      logError "or change the owner of /data (or set UID) to a user that exists on the host."
+      logError "On Ubuntu, also add 'security_opt: [apparmor=unconfined]'. Avahi must allow 'disable-user-service-publishing=no'."
+      ;;
+    *)
+      logError "unable to talk to Avahi: $msg"
+      ;;
+  esac
+}
+
+function checkSocket() {
+  if [[ ! -S $MDNS_DBUS_SOCKET ]]; then
+    logError "the host's D-Bus socket is not mounted at $MDNS_DBUS_SOCKET."
+    logError "Add the volume '/var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket'."
+    return 1
+  fi
+}
+
+# Returns 0 when Avahi is reachable and no name is used by another address
+function cmdCheck() {
+  checkSocket || return 1
+
+  local ip
+  if ! ip=$(mdnsIp) || [[ -z $ip ]]; then
+    logError "unable to detect the server's IPv4 address; set MDNS_IP"
+    return 1
+  fi
+  if [[ ! $ip =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    logError "MDNS_IP must be an IPv4 address, got '$ip'"
+    return 1
+  fi
+  if [[ -z $MDNS_IP && $ip =~ ^172\.(1[6-9]|2[0-9]|3[01])\. ]]; then
+    logWarn "publishing $ip, which looks like a Docker bridge address; set MDNS_IP to the Docker host's LAN address"
+  fi
+
+  local name out found rc=0
+  while read -r name; do
+    # avahi-resolve exits 0 even when the lookup fails, so the output decides
+    out=$(timeout 10 avahi-resolve-host-name -4 "$name" 2>&1)
+    if [[ $out == *"Failed to create client object"* ]]; then
+      explainClientError "${out#*: }"
+      return 1
+    fi
+    found=$(awk -v n="$name" '$1 == n { print $2; exit }' <<<"$out")
+    if [[ -n $found && $found != "$ip" ]]; then
+      logError "$name is already used by $found. Set MDNS_NAME to a different name."
+      rc=1
+    fi
+  done < <(names)
+  return $rc
+}
+
+# Keeps one name published, publishing it again when Avahi restarts
+function superviseName() {
+  local name=$1 ip=$2 out pub='' delay=5 i
+  out=$(mktemp)
+  trap '[[ -n $pub ]] && kill "$pub" 2>/dev/null; rm -f "$out"; exit 0' TERM INT
+
+  while true; do
+    avahi-publish -a -R "$name" "$ip" >"$out" 2>&1 &
+    pub=$!
+    for ((i = 0; i < 20; i++)); do
+      if grep -q 'Established' "$out"; then
+        logInfo "published $name -> $ip"
+        delay=5
+        break
+      fi
+      kill -0 "$pub" 2>/dev/null || break
+      sleep 0.5
+    done
+    wait "$pub"
+    pub=
+
+    if grep -q 'Name collision' "$out"; then
+      logError "$name is used by another device on the network. Set MDNS_NAME to a different name."
+      delay=300
+    elif grep -q 'Failed to create client object' "$out"; then
+      explainClientError "$(sed -n 's/^Failed to create client object: //p' "$out" | head -1)"
+    else
+      logWarn "lost the connection to Avahi for $name: $(tail -1 "$out")"
+    fi
+    logInfo "publishing $name again in ${delay}s"
+    sleep "$delay" &
+    pub=$!
+    wait "$pub"
+    pub=
+    delay=$((delay * 2 > 300 ? 300 : delay * 2))
+  done
+}
+
+function cmdRun() {
+  checkSocket || return 1
+  local ip name pids=()
+  if ! ip=$(mdnsIp) || [[ -z $ip ]]; then
+    logError "unable to detect the server's IPv4 address; set MDNS_IP"
+    return 1
+  fi
+
+  while read -r name; do
+    superviseName "$name" "$ip" &
+    pids+=($!)
+  done < <(names)
+
+  trap 'kill "${pids[@]}" 2>/dev/null; wait; exit 0' TERM INT
+  wait
+}
+
+case "$1" in
+  names)
+    names
+    ;;
+  ip)
+    mdnsIp || {
+      logError "unable to detect the server's IPv4 address; set MDNS_IP"
+      exit 1
+    }
+    ;;
+  check)
+    cmdCheck
+    ;;
+  run)
+    cmdRun
+    ;;
+  *)
+    sed -n '3,10s/^# \{0,1\}//p' "$0" >&2
+    exit 64
+    ;;
+esac

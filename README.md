@@ -82,6 +82,16 @@ For Minecraft Java Edition you'll need to use this image instead:
 - `FORCE_PACK_COPY` (default `false`): When `MC_PACK` contains `behavior_packs/` or `resource_packs/`, set to `true` to remove and replace existing pack folders with the same name on every startup; otherwise each pack is copied only when it does not already exist.
 - `STOP_SERVER_ANNOUNCE_DELAY` (no default — disabled): opt into a graceful shutdown announcement. When set to a positive whole number of seconds, a heads-up line is written to the server console on container stop (`SIGTERM`); after that many seconds the server is sent `stop` (the usual clean-save shutdown). Unset or `0` keeps the previous behavior of stopping immediately. A second `SIGTERM` skips the remaining wait. Keep the value shorter than the container's stop grace period (e.g. `docker stop -t`, ECS `stopTimeout`, or an EC2 Spot interruption's ~2‑minute window) so the world save isn't cut short by `SIGKILL`.
 - `STOP_SERVER_ANNOUNCE` (default `say Server shutting down in %delay% seconds`): the console line written as the announcement when `STOP_SERVER_ANNOUNCE_DELAY` is active. The `%delay%` token is replaced with the delay's whole-second value. Any server command works (e.g. a `say` or `tellraw`).
+- `ENABLE_UPNP` (default `false`): forward the server's ports on the LAN router with UPnP while the container runs. See [UPnP port forwarding](#upnp-port-forwarding).
+- `UPNP_URL` (no default): root description URL of the router, for example `http://192.168.1.1:5000/rootDesc.xml`. Skips discovery; needed with a Docker bridge network.
+- `UPNP_INTERNAL_IP` (default: detected): LAN address that the router forwards to. With a Docker bridge network, set it to the Docker host's LAN address.
+- `UPNP_LEASE` (default `3600`): lease of each forward in seconds. Forwards are renewed at half this interval, so they expire on their own if the container is killed. `0` requests permanent forwards.
+- `UPNP_DESCRIPTION` (default `minecraft-bedrock <container hostname>`): description shown in the router's forwarding table.
+- `UPNP_REQUIRED` (default `false`): when `true`, the container exits if no port can be forwarded. Otherwise it logs a warning and starts the server.
+- `ENABLE_MDNS` (default `false`): publish the server's name as `<name>.local` on the local network through the host's Avahi daemon. See [Local network name (mDNS)](#local-network-name-mdns).
+- `MDNS_NAME` (default: the server name): names to publish, separated by commas. `My Server` becomes `my-server.local`.
+- `MDNS_IP` (default: detected): IPv4 address that the names point to. With a Docker bridge network, set it to the Docker host's LAN address.
+- `MDNS_REQUIRED` (default `false`): when `true`, the container exits if the name cannot be published. Otherwise it logs a warning and starts the server.
 
 
 ### Server Properties
@@ -206,6 +216,7 @@ Use one of the following placeholders in `SERVER_UDP_PORTS` to have the containe
 - `<public_ip>` : resolves to either IPv4 or IPv6, whichever is resolved by the universal lookup 
 - `<public_ipv4>` : resolves to IPv4 only
 - `<public_ipv6>` : resolves to IPv6 only
+- `<upnp_ip>` : the external IPv4 address that the LAN router reports over UPnP. No outside service is used. See [UPnP port forwarding](#upnp-port-forwarding).
 
 ### From Mojang's docs regarding SERVER_UDP_PORTS
 
@@ -263,6 +274,119 @@ Publish both ports, for example `-p 19132:19132/udp -p 19133:19133/udp`.
 BDS 1.26.51 logs an error that NetherNet is the only supported transport.
 
 > **NOTE**: Aternos reports that Minecraft 26.60 removes RakNet. Refer to [NetherNet protocol (Minecraft: Bedrock Edition)](https://support.aternos.org/hc/en-us/articles/39155890785053-NetherNet-protocol-Minecraft-Bedrock-Edition).
+
+## UPnP port forwarding
+
+With `ENABLE_UPNP=true`, the container asks the LAN router to forward the server's ports with UPnP IGD, so players on the internet can connect without manual port forwarding.
+
+- With NetherNet, it forwards TCP `SERVER_PORT` and every UDP port of `SERVER_UDP_PORTS`, including `public:local` mappings. Set `SERVER_UDP_PORTS` to a fixed range; without one, BDS uses random UDP ports that cannot be forwarded in advance.
+- With `TRANSPORT=raknet`, it forwards UDP `SERVER_PORT`. `SERVER_PORT_V6` is not forwarded, because IPv6 is not NATed.
+- The forwards are renewed every `UPNP_LEASE / 2` seconds and removed when the server stops. If the container is killed, they expire after `UPNP_LEASE` seconds.
+- Forwards left by an earlier container that used the same `/data` volume are removed at startup.
+
+```yaml
+services:
+  bds:
+    image: itzg/minecraft-bedrock-server
+    network_mode: host
+    environment:
+      EULA: "TRUE"
+      ENABLE_UPNP: "true"
+      SERVER_UDP_PORTS: "<upnp_ip>:19140-19155:19140-19155"
+    stop_grace_period: 30s
+    volumes:
+      - data:/data
+    stdin_open: true
+    tty: true
+volumes:
+  data:
+```
+
+For the full example, see [examples/docker-compose-upnp.yml](examples/docker-compose-upnp.yml).
+
+### Docker networking
+
+The router is found with SSDP multicast, which does not leave a Docker bridge network.
+
+| Network | Setup |
+|---|---|
+| `network_mode: host` | Works without further settings. Recommended. |
+| macvlan or ipvlan | Works without further settings. The container's own LAN address is forwarded. |
+| Default bridge with `ports:` | Set `UPNP_URL` to the router's root description URL and `UPNP_INTERNAL_IP` to the Docker host's LAN address. Publish each port with the same number on the host and in the container. |
+| Rootless Docker, Docker Desktop on macOS or Windows | Not supported, because the container is not on the LAN. |
+
+To find the root description URL, run `docker run --rm --network host --entrypoint upnp-ports itzg/minecraft-bedrock-server list` on the Docker host, or look for the `desc:` line in the output of `upnpc -s`.
+
+### Limitations
+
+- UPnP must be enabled on the router. Many routers have it off by default.
+- If the router's external address is a private or carrier-grade NAT address (`10.x`, `172.16-31.x`, `192.168.x`, `100.64-127.x`), the container logs a warning. Your ISP or a second router is in front of yours, and UPnP alone cannot make the server reachable from the internet.
+- Many routers only accept forwards to the address that sends the request (UPnP error 606). With a bridge network this works, because Docker sends the request from the host's address, which must match `UPNP_INTERNAL_IP`.
+- If a port is already forwarded to a different device, the router refuses it (UPnP error 718). The container logs a warning for that port and forwards the others.
+- If the router's external address changes, the container logs a warning. Restart the container so that `<upnp_ip>` is resolved again.
+- Removing the forwards happens after the world is saved. Keep the container's stop grace period (`stop_grace_period`, `docker stop -t`) long enough for both.
+
+To list the forwards on the router from a running container, run `docker exec <container> upnp-ports list`.
+
+## Local network name (mDNS)
+
+With `ENABLE_MDNS=true`, the container publishes a name such as `family-server.local` on the local network with mDNS, pointing to the Docker host.
+Other computers on the network can then use that name instead of the IP address, for example `curl http://family-server.local:19132/v1/join`, or to reach other web services on the same machine.
+
+The name comes from `SERVER_NAME` (or `server-name` in `server.properties`), converted to a valid host name: `§aFamily Server!` becomes `family-server.local`, `Café` becomes `cafe.local`.
+Set `MDNS_NAME` to choose the name, or several comma separated names.
+
+The container does not answer mDNS queries itself. It registers the name with the Avahi daemon of the host through the host's D-Bus socket, and Avahi answers. Avahi removes the name as soon as the container stops, even when it is killed.
+If Avahi restarts, the container publishes the name again.
+
+```yaml
+services:
+  bds:
+    image: itzg/minecraft-bedrock-server
+    network_mode: host
+    environment:
+      EULA: "TRUE"
+      SERVER_NAME: "Family Server"
+      ENABLE_MDNS: "true"
+    volumes:
+      - data:/data
+      - /var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket
+    # only on Ubuntu, where the default AppArmor profile blocks D-Bus
+    security_opt:
+      - apparmor=unconfined
+    stdin_open: true
+    tty: true
+volumes:
+  data:
+```
+
+For the full example, see [examples/docker-compose-mdns.yml](examples/docker-compose-mdns.yml).
+
+### Requirements
+
+- Avahi running on the Docker host. Most Linux distributions, Raspberry Pi OS, Synology DSM and TrueNAS include it. Otherwise install it, for example `sudo apt install avahi-daemon`.
+- The host's D-Bus socket mounted at `/var/run/dbus/system_bus_socket`.
+- The user that runs the server must exist on the host. The server runs as the owner of `/data` (or `UID`), and the host's D-Bus refuses user IDs that are not in the host's user list. Check with `getent passwd <uid>` on the host.
+- Docker Desktop on macOS and Windows is not supported, because it has no host Avahi to talk to.
+
+With `network_mode: host` or macvlan, the address is detected from the interface with the default route.
+With a Docker bridge network, D-Bus still works, but set `MDNS_IP` to the Docker host's LAN address; otherwise the name points to the container's internal address.
+
+### Client support
+
+The container publishes an address record (`name.local` → IPv4 address) rather than an alias (CNAME), because Windows does not follow mDNS aliases.
+
+| Client | Support |
+|---|---|
+| macOS, iPhone, iPad | Yes |
+| Windows 10 and 11 | Yes, for names with two parts such as `family-server.local` |
+| Linux with nss-mdns (most desktops) | Yes, for names with two parts. Longer names such as `mc.home.local` need `/etc/mdns.allow` |
+| Android 12 and later | Yes, in most apps and browsers |
+
+### Name conflicts
+
+At startup the container looks up each name. If another device, or the host itself, already uses the name with a different address, the container logs an error and does not publish it. Set `MDNS_NAME` to a different name.
+Use a different name for each server on the network.
 
 ## IPv6 same-port fix
 

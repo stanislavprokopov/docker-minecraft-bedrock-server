@@ -210,9 +210,12 @@ function replaceIpPlaceholder() {
 ## - <public_ip> with the public IP address (IPv4 or IPv6) of the server
 ## - <public_ipv4> with the public IPv4 address of the server
 ## - <public_ipv6> with the public IPv6 address of the server
+## - <upnp_ip> with the external IPv4 address reported by the router over UPnP
 ## If one of the specific placeholders does not resolve, then the startup will exit
 function manageServerUdpPorts() {
-  if [[ "$SERVER_UDP_PORTS" == *"<public_ip>"* ]]; then
+  if [[ "$SERVER_UDP_PORTS" == *"<upnp_ip>"* ]]; then
+    replaceIpPlaceholder "<upnp_ip>" "$(upnp-ports external-ip)"
+  elif [[ "$SERVER_UDP_PORTS" == *"<public_ip>"* ]]; then
     replaceIpPlaceholder "<public_ip>" "$(curl -s https://api64.ipify.org)"
   elif [[ "$SERVER_UDP_PORTS" == *"<public_ipv4>"* ]]; then
     replaceIpPlaceholder "<public_ipv4>" "$(curl -s https://api.ipify.org)"
@@ -598,9 +601,58 @@ if isTrue "${ENABLE_BDS_V6BIND_FIX}"; then
   fi
 fi
 
-echo "Starting Bedrock server..."
+serverCmd=(./"$SERVER")
 if [[ -f /usr/local/bin/box64 ]] && isTrue "${USE_BOX64}" ; then
-    exec mc-server-runner "${mcServerRunnerArgs[@]}" box64 ./"$SERVER"
-else
-    exec mc-server-runner "${mcServerRunnerArgs[@]}" ./"$SERVER"
+  serverCmd=(box64 ./"$SERVER")
 fi
+
+# Background helpers that run alongside the server and are stopped after it exits
+helperPids=()
+
+if isTrue "${ENABLE_MDNS}"; then
+  # checked before UPnP, so that a failure here does not leave port forwards behind
+  echo "Publishing the server's name on the local network over mDNS..."
+  if mdns-publish check; then
+    mdns-publish run &
+    helperPids+=($!)
+  elif isTrue "${MDNS_REQUIRED}"; then
+    logError "mDNS name publishing failed and MDNS_REQUIRED is true"
+    exit 1
+  fi
+fi
+
+if isTrue "${ENABLE_UPNP}"; then
+  echo "Requesting port forwards from the router over UPnP..."
+  export BDS_VERSION="$VERSION"
+  upnpRc=0
+  upnp-ports add || upnpRc=$?
+  if (( upnpRc != 0 )) && isTrue "${UPNP_REQUIRED}"; then
+    logError "UPnP port forwarding failed and UPNP_REQUIRED is true"
+    upnp-ports delete || true
+    kill "${helperPids[@]}" 2>/dev/null || true
+    exit 1
+  fi
+  if (( upnpRc < 2 )); then
+    upnp-ports renew &
+    helperPids+=($!)
+  fi
+fi
+
+echo "Starting Bedrock server..."
+if (( ${#helperPids[@]} == 0 )); then
+  exec mc-server-runner "${mcServerRunnerArgs[@]}" "${serverCmd[@]}"
+fi
+
+# Stay in the foreground so the helpers can be stopped and the forwards removed after the server stops.
+# entrypoint-demoter stops the server by writing "stop" to stdin, which mc-server-runner
+# inherits from this script. The trap keeps a stray TERM/INT from ending this script
+# before the server has finished saving; bash runs it only after the server exits.
+trap 'true' TERM INT
+serverRc=0
+mc-server-runner "${mcServerRunnerArgs[@]}" "${serverCmd[@]}" || serverRc=$?
+kill "${helperPids[@]}" 2>/dev/null || true
+wait "${helperPids[@]}" 2>/dev/null || true
+if isTrue "${ENABLE_UPNP}"; then
+  upnp-ports delete || true
+fi
+exit "$serverRc"

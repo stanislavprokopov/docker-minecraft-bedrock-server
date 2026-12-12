@@ -1,0 +1,26 @@
+# Publishes the server's name as family-server.local on the local network (mDNS).
+# Requires avahi-daemon on the Docker host. See "Local network name (mDNS)" in the README.
+services:
+  bds:
+    image: itzg/minecraft-bedrock-server
+    # With host networking the host's LAN address is detected.
+    # With a bridge network, set MDNS_IP to the host's LAN address instead.
+    network_mode: host
+    environment:
+      EULA: "TRUE"
+      SERVER_NAME: "Family Server"
+      ENABLE_MDNS: "true"
+      # MDNS_NAME: "family-server,minecraft"
+      # MDNS_IP: "192.168.1.10"
+      SERVER_UDP_PORTS: "19140-19155"
+    volumes:
+      - data:/data
+      # the host's D-Bus socket, used to register the name with the host's Avahi
+      - /var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket
+    # only needed on Ubuntu, where Docker's default AppArmor profile blocks D-Bus
+    security_opt:
+      - apparmor=unconfined
+    stdin_open: true
+    tty: true
+volumes:
+  data:

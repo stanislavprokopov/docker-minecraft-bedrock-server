@@ -8,7 +8,13 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y \
     curl \
     openssl \
     unzip \
-    jq
+    jq \
+    miniupnpc
+
+# avahi-utils depends on avahi-daemon, which is installed but never started:
+# mdns-publish uses the host's Avahi through its D-Bus socket
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    avahi-utils
 
 apt-get clean
 
