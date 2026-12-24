@@ -1,0 +1,6 @@
+{{define "content"}}
+<div class="status-root" hx-get="/status" hx-trigger="every 5s" hx-swap="innerHTML">
+{{template "status" .Status}}
+</div>
+<p class="row">{{template "restart-button"}}</p>
+{{end}}

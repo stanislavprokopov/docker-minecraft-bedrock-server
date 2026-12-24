@@ -1,0 +1,260 @@
+{{define "line"}}<div class="line {{levelClass .Level}}">{{if .Time}}<span class="ts">{{.Time}}</span> <span class="lvl">{{.Level}}</span> {{end}}{{.Msg}}</div>{{end}}
+
+{{define "message"}}<span class="msg {{if .Error}}error{{else}}ok{{end}}">{{if .Error}}{{.Error}}{{else}}{{.Text}}{{end}}</span>{{end}}
+
+{{define "command-form"}}
+<form id="command-form" hx-post="/console/command" hx-swap="outerHTML" class="command">
+  <fieldset role="group">
+    <input type="text" name="command" placeholder="Command, for example: gamerule keepInventory true" autocomplete="off" {{if .Sent}}autofocus{{end}} required>
+    <button type="submit">Send</button>
+  </fieldset>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  {{if .Sent}}
+  <div class="response">
+    <small class="muted">/{{.Command}}</small>
+    {{range .Response}}{{template "line" .}}{{else}}<div class="muted">The server printed no response.</div>{{end}}
+  </div>
+  {{end}}
+</form>
+{{end}}
+
+{{define "status"}}
+<div class="status-head">
+  <h2>{{if .ServerName}}{{.ServerName}}{{else}}Bedrock server{{end}}</h2>
+  <span class="badge state-{{.State}}">{{.State}}</span>
+</div>
+{{with .Update}}{{if .Available}}
+<article class="update-notice">
+  <strong>Bedrock server {{.Latest}} is available</strong> <span class="muted">({{.Channel}}; this server runs {{.Installed}})</span><br>
+  {{if .AutoUpdates}}
+  <small><code>VERSION</code> is <code>{{.Setting}}</code>, so the new version is installed when the container sets up the server.
+    “Update now” does that without restarting the container. Players are disconnected for a minute or two; worlds, settings and add-ons are kept, as at every update.</small>
+  <div class="row">
+    <button class="small" hx-post="/server/update" hx-target="next .msg" hx-swap="outerHTML"
+      hx-confirm="Update the server to {{.Latest}} now? Players are disconnected while it downloads and starts.">Update now</button>
+    <span class="msg"></span>
+  </div>
+  {{else}}
+  <small><code>VERSION</code> is set to <code>{{.Setting}}</code>, so the container does not update by itself.
+    Set <code>VERSION</code> to <code>{{.Latest}}</code>, or to <code>{{if eq .Channel "preview"}}PREVIEW{{else}}LATEST{{end}}</code> to always get the newest, and recreate the container.</small>
+  {{end}}
+</article>
+{{end}}{{end}}
+<div class="cards">
+  <article>
+    <header>Server</header>
+    <dl>
+      <dt>Version</dt><dd>{{if .Version}}{{.Version}}{{else}}unknown{{end}}
+        {{with .Update}}{{if .Enabled}}<br><small class="muted">{{if .Available}}<span class="warn">{{.Latest}} available</span>{{else if .Latest}}newest {{.Channel}}: {{.Latest}}{{else if .Err}}update check failed{{else}}checking for updates…{{end}}{{if not .CheckedAt.IsZero}}, checked {{time .CheckedAt}}{{end}}
+          · <button class="link" hx-post="/updates/check" hx-target="closest .status-root" hx-swap="innerHTML">check now</button></small>{{end}}{{end}}</dd>
+      <dt>World</dt><dd>{{.Level}}</dd>
+      <dt>Game mode</dt><dd>{{.GameMode}}</dd>
+      <dt>Difficulty</dt><dd>{{.Difficulty}}</dd>
+      <dt>Allow list</dt><dd>{{if eq .AllowList "true"}}on{{else}}off{{end}}</dd>
+      {{with .Proc}}<dt>Uptime</dt><dd>{{duration .Uptime}}</dd>{{end}}
+    </dl>
+  </article>
+  <article>
+    <header>Players</header>
+    {{with .Ping}}<p class="big">{{.Players}} / {{.MaxPlayers}}</p>{{else}}<p class="big muted">– / {{.MaxPlayers}}</p>{{end}}
+    {{if .Players}}
+    <ul class="players">{{range .Players}}<li>{{.Name}} <small class="muted">for {{ago .Since}}</small></li>{{end}}</ul>
+    {{else}}<p class="muted">Nobody is online.</p>{{end}}
+  </article>
+  <article>
+    <header>Load</header>
+    <dl>
+      {{with .Proc}}
+      <dt>Server CPU</dt><dd>{{pct .CPUPercent}}</dd>
+      <dt>Server memory</dt><dd>{{bytes .RSSBytes}}{{if $.Sys.MemTotal}} of {{bytes $.Sys.MemTotal}}{{if $.Sys.MemLimited}} (limit){{end}}{{end}}</dd>
+      <dt>Threads</dt><dd>{{.Threads}}</dd>
+      {{end}}
+      <dt>Load average</dt><dd>{{printf "%.2f %.2f %.2f" .Sys.Load1 .Sys.Load5 .Sys.Load15}}{{if .Sys.CPUs}} ({{.Sys.CPUs}} CPUs){{end}}</dd>
+    </dl>
+    {{with .Proc}}<progress value="{{printf "%.0f" (memPct .RSSBytes $.Sys.MemTotal)}}" max="100"></progress>{{end}}
+  </article>
+  <article>
+    <header>Network</header>
+    <dl>
+      <dt>Addresses</dt><dd>{{range .Addresses}}<code>{{.}}</code> {{else}}–{{end}}</dd>
+      <dt>Transport</dt><dd>{{.Transport}}</dd>
+      <dt>Port</dt><dd>{{if eq .Transport "raknet"}}UDP{{else}}TCP{{end}} {{.Port}}</dd>
+      {{if ne .Transport "raknet"}}<dt>UDP ports</dt><dd>{{if .UDPPorts}}<code>{{.UDPPorts}}</code>{{else}}random{{end}}</dd>{{end}}
+      {{if .MDNS}}<dt>Local names</dt><dd>{{range .MDNS}}<a href="http://{{.}}:{{$.WebPort}}/" hx-boost="false">{{.}}</a> {{end}}</dd>{{end}}
+      {{if .UPnP}}<dt>UPnP forwards</dt><dd>{{join .UPnP ", "}}</dd>{{end}}
+    </dl>
+  </article>
+</div>
+<small class="muted">Updated {{time .CheckedAt}}{{if .PID}} · process {{.PID}}{{end}}</small>
+{{end}}
+
+{{define "packs"}}
+<div id="packs">
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  {{if .Changed}}<p class="warn">Restart the server to load the changed packs. {{template "restart-button"}}</p>{{end}}
+  <h3>Behavior packs</h3>
+  {{template "pack-table" dict "Packs" .Packs "Kind" "behavior"}}
+  <h3>Resource packs</h3>
+  {{template "pack-table" dict "Packs" .Packs "Kind" "resource"}}
+  <small class="muted">Packs are loaded when the server starts. Restart the server after installing or changing packs.</small>
+  <h3>At the last server start</h3>
+  {{if .PackLog}}
+  <div class="console short">{{range .PackLog}}{{template "line" .}}{{end}}</div>
+  <small class="muted">“was not found and was ignored” also appears when the server rejects a pack, for example one that needs an experiment that is off in the world.
+    Set <code>CONTENT_LOG_CONSOLE_OUTPUT_ENABLED=true</code> to see the reason in the console.</small>
+  {{else}}
+  <p class="muted">The server did not report any packs.</p>
+  {{end}}
+</div>
+{{end}}
+
+{{define "pack-table"}}
+<table class="striped">
+  <thead><tr><th>Enabled</th><th>Name</th><th>Version</th><th>Folder</th><th></th></tr></thead>
+  <tbody>
+  {{$kind := .Kind}}{{$any := false}}
+  {{range .Packs}}{{if eq (printf "%s" .Kind) $kind}}{{$any = true}}
+  <tr>
+    <td>
+      <form hx-post="/addons/toggle" hx-trigger="change" hx-target="#packs" hx-swap="outerHTML">
+        <input type="hidden" name="kind" value="{{.Kind}}">
+        <input type="hidden" name="uuid" value="{{.UUID}}">
+        <input type="checkbox" role="switch" name="enable" value="true" {{if .Enabled}}checked{{end}} aria-label="Enabled">
+        <input type="hidden" name="enable" value="false">
+      </form>
+    </td>
+    <td><strong>{{.Name}}</strong>{{if .Description}}<br><small class="muted">{{.Description}}</small>{{end}}{{if .BetaAPIs}}<br><small class="warn">needs the <a href="/world">“Beta APIs” experiment</a></small>{{end}}</td>
+    <td>{{.VersionText}}</td>
+    <td>{{if .Dir}}<a href="/files?path={{.Dir}}"><code>{{.Dir}}</code></a>{{else}}<small class="muted">{{.UUID}}</small>{{end}}</td>
+    <td>{{if .Dev}}
+      <form hx-post="/addons/delete" hx-target="#packs" hx-swap="outerHTML" hx-confirm="Delete {{.Name}} and its files?" class="inline">
+        <input type="hidden" name="kind" value="{{.Kind}}">
+        <input type="hidden" name="uuid" value="{{.UUID}}">
+        <button class="link danger">Delete</button>
+      </form>{{end}}
+    </td>
+  </tr>
+  {{end}}{{end}}
+  {{if not $any}}<tr><td colspan="5" class="muted">None</td></tr>{{end}}
+  </tbody>
+</table>
+{{end}}
+
+{{define "restart-button"}}
+<span class="restart">
+  <button class="small" hx-post="/server/restart" hx-target="next .msg" hx-swap="outerHTML"
+    hx-confirm="Restart the server now? Players are disconnected while it restarts.">Restart server</button>
+  <span class="msg"></span>
+</span>
+{{end}}
+
+{{define "world-tabs"}}
+<div class="status-head">
+  <h2>World</h2>
+  <span class="muted">{{.World}}</span>
+</div>
+<nav class="tabs">
+  <a href="/world" {{if eq .Page "world"}}aria-current="page"{{end}}>Experiments</a>
+  <a href="/world/leveldat" {{if eq .Page "leveldat"}}aria-current="page"{{end}}>level.dat</a>
+</nav>
+{{end}}
+
+{{define "pending-edits"}}
+<div id="pending-edits" hx-get="/world/pending" hx-trigger="levelEditsChanged from:body" hx-swap="outerHTML">
+{{with .Pending}}{{if .Edits}}
+<article class="pending">
+  <header><strong>{{len .Edits}} change(s) wait for a restart</strong>{{if ne .World $.World}} for the world <strong>{{.World}}</strong>, which is not the current world{{end}}</header>
+  <p class="muted">They are written to <code>level.dat</code> before the server starts again; the previous file is kept as <code>level.dat.bak</code>.</p>
+  {{if .Error}}<p class="error">The last attempt to apply them failed: {{.Error}}</p>{{end}}
+  <table>
+    <tbody>{{range .Edits}}<tr><td><code>{{.PathText}}</code></td><td><small class="muted">{{.Type}}</small></td><td><code>{{.Value}}</code></td></tr>{{end}}</tbody>
+  </table>
+  <div class="row">
+    {{if $.Running}}{{template "restart-button"}}{{else}}<span class="muted">The server is not running; the changes are applied when it starts.</span>{{end}}
+    <form method="post" action="/world/discard" class="inline">
+      <input type="hidden" name="back" value="{{if eq $.Page "leveldat"}}/world/leveldat{{else}}/world{{end}}">
+      <button class="small secondary outline">Discard changes</button>
+    </form>
+  </div>
+</article>
+{{end}}{{end}}
+</div>
+{{end}}
+
+{{define "world-panel"}}
+<div id="world-panel">
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  {{template "pending-edits" .}}
+  {{if .LoadError}}
+  <p class="error">{{.LoadError}}</p>
+  {{else}}
+  <p class="muted">Experiments are switched in the world’s <code>level.dat</code>. Some add-ons need one, for example packs that use beta script APIs need “Beta APIs”.
+    A world that has used experiments stays marked as experimental.</p>
+  <div class="experiments">
+    {{range .Experiments}}{{template "experiment" .}}{{end}}
+  </div>
+  {{if .OldExperiments}}
+  <details class="old-experiments" {{if .OldOn}}open{{end}}>
+    <summary>Game drops of earlier years ({{len .OldExperiments}})</summary>
+    <p class="muted">These drops have most likely been released, so switching them has no effect.</p>
+    <div class="experiments">
+      {{range .OldExperiments}}{{template "experiment" .}}{{end}}
+    </div>
+  </details>
+  {{end}}
+  <p class="muted"><small>{{if .Scanned}}This list was read from the installed server{{with .Version}} {{.}}{{end}}.
+    Game drops stay in the server after they are released, so a drop may already be part of the game.
+    {{else}}The server version has not been checked yet, so game drops are not listed; reload the page in a moment.{{end}}</small></p>
+  <form hx-post="/world/experiments" hx-target="#world-panel" hx-swap="outerHTML" class="add-experiment">
+    <input type="hidden" name="enable" value="true">
+    <fieldset role="group">
+      <input type="text" name="key" placeholder="Other experiment name" pattern="[a-z0-9_]{1,64}" required>
+      <button type="submit" class="secondary">Turn on</button>
+    </fieldset>
+    <small class="muted">The server ignores names it does not know, and experiments that are now part of the game have no effect.</small>
+  </form>
+  {{end}}
+</div>
+{{end}}
+
+{{define "experiment"}}
+<form hx-post="/world/experiments" hx-trigger="change" hx-target="#world-panel" hx-swap="outerHTML" class="experiment">
+  <input type="hidden" name="key" value="{{.Key}}">
+  <label>
+    <input type="checkbox" role="switch" name="enable" value="true" {{if .On}}checked{{end}}>
+    <span><strong>{{.Label}}</strong> {{if .Pending}}<span class="queued">queued</span>{{end}}<br>
+    <small class="muted">{{if .Description}}{{.Description}} · {{end}}<code>{{.Key}}</code>{{if .Missing}} · <span class="warn">not found in this server version</span>{{end}}</small></span>
+  </label>
+  <input type="hidden" name="enable" value="false">
+</form>
+{{end}}
+
+{{define "nbt-node"}}
+{{if .Children}}
+<li>
+  <details>
+    <summary><span class="nbt-name">{{.Name}}</span> <small class="nbt-tag">{{.Tag}}</small> <small class="muted">{{.Count}} item(s)</small></summary>
+    <ul class="nbt-tree">{{range .Children}}{{template "nbt-node" .}}{{end}}{{if .Hidden}}<li class="muted">{{.Hidden}} more not shown</li>{{end}}</ul>
+  </details>
+</li>
+{{else if .Editable}}
+<li>{{template "nbt-value" dict "Node" .}}</li>
+{{else}}
+<li class="nbt-leaf"><span class="nbt-name">{{.Name}}</span> <small class="nbt-tag">{{.Tag}}</small>
+  {{if .Value}}<code class="nbt-array">{{.Value}}</code>{{else}}<small class="muted">empty</small>{{end}}</li>
+{{end}}
+{{end}}
+
+{{define "nbt-value"}}
+{{with .Node}}
+<form hx-post="/world/leveldat/set" hx-trigger="change" hx-swap="outerHTML" class="nbt-leaf">
+  <input type="hidden" name="path" value="{{.Path}}">
+  <label>
+    <span class="nbt-name">{{.Name}}</span> <small class="nbt-tag">{{.Tag}}</small>
+    <input type="text" name="value" value="{{if .Queued}}{{.Pending}}{{else}}{{.Value}}{{end}}" class="nbt-input" spellcheck="false" aria-label="{{.Name}}">
+    {{if .Queued}}<span class="queued" title="saved value: {{.Value}}">queued</span>{{end}}
+  </label>
+  {{with $.Error}}<span class="msg error">{{.}}</span>{{end}}
+</form>
+{{end}}
+{{end}}

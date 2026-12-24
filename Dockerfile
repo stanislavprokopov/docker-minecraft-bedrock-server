@@ -1,3 +1,12 @@
+# The web UI is built on the build platform and cross-compiled for the target
+FROM --platform=$BUILDPLATFORM golang:1.27 AS webui
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /src
+COPY webui/ ./
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w" -o /out/bds-web .
+
 FROM debian
 
 # hook into docker BuildKit --platform support
@@ -14,6 +23,8 @@ RUN --mount=target=/build,source=build BOX64_PACKAGE=$BOX64_PACKAGE /build/setup
 EXPOSE 19132/tcp
 EXPOSE 19132/udp
 EXPOSE 19133/udp
+# web UI, only when ENABLE_WEB_UI=true
+EXPOSE 8080/tcp
 
 VOLUME ["/data"]
 
@@ -55,6 +66,7 @@ COPY *.sh /opt/
 
 COPY property-definitions.json /etc/bds-property-definitions.json
 COPY bin/* /usr/local/bin/
+COPY --from=webui /out/bds-web /usr/local/bin/bds-web
 
 RUN case "$TARGETARCH" in \
       amd64) _arch=x86_64 ;; \

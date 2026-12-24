@@ -92,6 +92,11 @@ For Minecraft Java Edition you'll need to use this image instead:
 - `MDNS_NAME` (default: the server name): names to publish, separated by commas. `My Server` becomes `my-server.local`.
 - `MDNS_IP` (default: detected): IPv4 address that the names point to. With a Docker bridge network, set it to the Docker host's LAN address.
 - `MDNS_REQUIRED` (default `false`): when `true`, the container exits if the name cannot be published. Otherwise it logs a warning and starts the server.
+- `ENABLE_WEB_UI` (default `false`): start a web dashboard to see the server status, send commands, change game rules, edit files and install add-ons. See [Web UI](#web-ui).
+- `WEB_UI_PORT` (default `8080`): port of the web UI.
+- `WEB_UI_PASSWORD` (default: generated): password of the web UI. When not set, a password is generated, saved to `/data/.web-ui-password` and logged at the first start.
+- `WEB_UI_MAX_UPLOAD_MB` (default `512`): largest upload, in MiB.
+- `WEB_UI_UPDATE_CHECK_HOURS` (default `6`): how often the web UI checks for a newer server version. `0` turns the check off.
 
 
 ### Server Properties
@@ -387,6 +392,60 @@ The container publishes an address record (`name.local` → IPv4 address) rather
 
 At startup the container looks up each name. If another device, or the host itself, already uses the name with a different address, the container logs an error and does not publish it. Set `MDNS_NAME` to a different name.
 Use a different name for each server on the network.
+
+## Web UI
+
+With `ENABLE_WEB_UI=true`, the container serves a web dashboard on port 8080 (`WEB_UI_PORT`):
+
+- **Dashboard**: state, version, world, game mode, difficulty, players online, CPU and memory of the server process, load average, addresses, mDNS names and UPnP forwards. It refreshes every 5 seconds.
+- **Console**: the server output since the container started, updated live, a command line, and buttons for common commands such as time, weather and difficulty.
+- **Game rules**: every game rule of the running world, changed with a switch or a field.
+- **Files**: browse, edit, upload, download and delete files in `/data`. Text files up to 2 MiB can be edited.
+- **Add-ons**: upload `.mcaddon`, `.mcpack` or `.zip` files. Behavior packs are extracted to `development_behavior_packs`, resource packs to `development_resource_packs`, and both are enabled in the world's `world_behavior_packs.json` and `world_resource_packs.json`. Packs with the same UUID are replaced, so uploading a new version updates a pack. Packs can be enabled, disabled and deleted. The page also shows the packs that the server loaded or rejected at its last start.
+- **World**: switch the world's experiments, such as "Beta APIs" for add-ons that use beta script APIs, and view and change the values in the world's `level.dat`. The list of experiments is read from the installed server, so it follows server updates. Game drops of earlier years are listed separately because they have most likely been released.
+- **Update notice**: the dashboard shows when a newer server version is available, checked every 6 hours with the same download index the container uses at startup. With `VERSION` set to `LATEST` or `PREVIEW`, **Update now** stops the server and runs the container's setup again, which downloads and starts the new version without restarting the container; with a fixed version, the notice says which `VERSION` to set.
+- **Restart server**: a button on the dashboard and the add-ons and world pages stops the server and starts it again inside the container, without restarting the container.
+
+```yaml
+services:
+  bds:
+    image: itzg/minecraft-bedrock-server
+    environment:
+      EULA: "TRUE"
+      ENABLE_WEB_UI: "true"
+      WEB_UI_PASSWORD: "change me"
+      SERVER_UDP_PORTS: "192.168.1.10:19140-19155:19140-19155"
+    ports:
+      - "19132:19132/tcp"
+      - "19140-19155:19140-19155/udp"
+      - "8080:8080/tcp"
+    volumes:
+      - data:/data
+    stdin_open: true
+    tty: true
+volumes:
+  data:
+```
+
+Then open `http://<docker-host>:8080`. With [mDNS](#local-network-name-mdns) enabled, the dashboard links to `http://<name>.local:8080`.
+
+For the full example, see [examples/docker-compose-web-ui.yml](examples/docker-compose-web-ui.yml).
+
+How it works:
+
+- The web UI runs as the same user as the server, next to it in the container.
+- The server output is also written to `/data/logs/console.log`. The log of the previous container start is kept as `console.log.1`.
+- Commands are written to the server's console input, like [`send-command`](#executing-server-commands). Responses are read from the output, so a command that prints nothing shows no response.
+- New and changed packs, and most changes to files such as `server.properties`, take effect when the server starts again. Use **Restart server** to apply them. Game rules apply immediately.
+- Packs that use beta script APIs need the "Beta APIs" experiment in the world; the add-on page warns about these.
+- The server rewrites `level.dat` while it runs, so changes to experiments and other `level.dat` values are queued in `/data/.level-dat-edits.json` and written to `level.dat` just before the server starts again. The previous file is kept as `level.dat.bak`. Queued changes can be discarded until then.
+- A world that has used experiments stays marked as experimental, as it does in the game.
+
+Security:
+
+- Anyone with the password can run any server command and change any file in `/data`. Use a strong `WEB_UI_PASSWORD`.
+- The web UI uses plain HTTP. Do not publish port 8080 to the internet; use it on your LAN, through a VPN, or behind a reverse proxy with HTTPS.
+- Sessions use a `SameSite=Strict` cookie, and requests from other sites are refused. Failed sign-ins are logged and slowed down.
 
 ## IPv6 same-port fix
 

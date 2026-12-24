@@ -1,0 +1,16 @@
+{{define "content"}}
+<h2>Console</h2>
+<div class="quick-actions">
+  {{range .QuickActions}}
+  <form hx-post="/console/command" hx-target="#command-form" hx-swap="outerHTML" class="inline">
+    <input type="hidden" name="command" value="{{.Command}}">
+    <button class="outline small" title="{{.Command}}">{{.Label}}</button>
+  </form>
+  {{end}}
+</div>
+<div id="console-lines" class="console" hx-ext="sse" sse-connect="/console/stream" sse-swap="line" hx-swap="beforeend">
+  {{range .Lines}}{{template "line" .}}{{end}}
+</div>
+{{template "command-form" dict}}
+<small class="muted">The output above is the server log since the container started. Responses to commands also appear in it.</small>
+{{end}}

@@ -1,0 +1,34 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · Bedrock server</title>
+  <link rel="stylesheet" href="/static/pico.min.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js"></script>
+  <script src="/static/sse.min.js"></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body hx-boost="true">
+{{if ne .Page "login"}}
+<header class="container">
+  <nav>
+    <ul><li><a href="/" class="brand">Bedrock server</a></li></ul>
+    <ul>
+      <li><a href="/" {{if eq .Page "dashboard"}}aria-current="page"{{end}}>Dashboard</a></li>
+      <li><a href="/console" {{if eq .Page "console"}}aria-current="page"{{end}}>Console</a></li>
+      <li><a href="/gamerules" {{if eq .Page "gamerules"}}aria-current="page"{{end}}>Game rules</a></li>
+      <li><a href="/world" {{if or (eq .Page "world") (eq .Page "leveldat")}}aria-current="page"{{end}}>World</a></li>
+      <li><a href="/files" {{if or (eq .Page "files") (eq .Page "edit")}}aria-current="page"{{end}}>Files</a></li>
+      <li><a href="/addons" {{if eq .Page "addons"}}aria-current="page"{{end}}>Add-ons</a></li>
+      <li><form method="post" action="/logout" class="inline"><button class="outline secondary small">Sign out</button></form></li>
+    </ul>
+  </nav>
+</header>
+{{end}}
+<main class="container">
+{{template "content" .}}
+</main>
+</body>
+</html>{{end}}

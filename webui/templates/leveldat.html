@@ -1,0 +1,18 @@
+{{define "content"}}
+{{template "world-tabs" .}}
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{template "pending-edits" .}}
+{{if .LoadError}}
+<p class="error">{{.LoadError}}</p>
+{{else}}
+<p class="muted">
+  <code>{{.FilePath}}</code> · {{bytes .Size}} · storage version {{.StorageVersion}} · saved by the server {{time .ModTime}} ·
+  <a href="/files/download?path={{.FilePath}}" hx-boost="false" download>Download</a>
+</p>
+<p class="muted">Numbers and text can be changed: the change is queued and written to <code>level.dat</code> the next time the server starts,
+  because the server overwrites the file while it runs. Changes marked <span class="queued">queued</span> are waiting for a restart.</p>
+<div class="nbt">
+  <ul class="nbt-tree">{{range .Nodes}}{{template "nbt-node" .}}{{end}}</ul>
+</div>
+{{end}}
+{{end}}

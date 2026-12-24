@@ -1,0 +1,25 @@
+{{define "content"}}
+<nav aria-label="breadcrumb">
+  <ul>{{range .Breadcrumbs}}<li><a href="/files?path={{.Path}}">{{.Name}}</a></li>{{end}}</ul>
+</nav>
+{{if .Error}}
+<p class="error">{{.Error}}</p>
+{{else}}
+<p class="muted">{{bytes .Size}}, modified {{time .ModTime}} ·
+  <a href="/files/download?path={{.Path}}" hx-boost="false" download>Download</a></p>
+{{if .Editable}}
+<form hx-post="/files/save" hx-target="#save-msg">
+  <input type="hidden" name="path" value="{{.Path}}">
+  <textarea name="content" class="editor" spellcheck="false">{{.Content}}</textarea>
+  <div class="row">
+    <button type="submit">Save</button>
+    <a href="/files?path={{.Dir}}" role="button" class="secondary outline">Back</a>
+    <span id="save-msg"></span>
+  </div>
+</form>
+<small class="muted">Most files, such as <code>server.properties</code>, are only read when the server starts. Some settings in <code>server.properties</code> are set from environment variables at every start.</small>
+{{else if .Binary}}
+<p>This file is too large or not a text file, so it can only be downloaded.</p>
+{{end}}
+{{end}}
+{{end}}

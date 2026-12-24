@@ -16,6 +16,17 @@ set -eo pipefail
 : "${LEVEL_NAME:=Bedrock level}"
 : "${DOWNLOAD_PROGRESS:=false}"
 
+# The web UI can ask for an update, which runs this script again from the start with the environment it was
+# started with; the script changes several exported variables, such as VERSION, while it runs.
+initialEnv=()
+mapfile -d '' initialEnv < /proc/$$/environ || true
+
+# VERSION is replaced by the resolved version below; the web UI needs the original setting for its update notice
+requestedVersion="${VERSION:-LATEST}"
+if [[ -n ${DIRECT_DOWNLOAD_URL} ]]; then
+  requestedVersion="DIRECT_DOWNLOAD_URL"
+fi
+
 function isTrue() {
   [[ "${1,,}" =~ ^(true|on|1)$ ]] && return 0
   return 1
@@ -638,21 +649,77 @@ if isTrue "${ENABLE_UPNP}"; then
   fi
 fi
 
+consoleLog=
+if isTrue "${ENABLE_WEB_UI}"; then
+  # the web UI follows the server output in this file; the previous run's log is kept as console.log.1
+  mkdir -p logs
+  consoleLog="$PWD/logs/console.log"
+  [[ -f $consoleLog ]] && mv -f "$consoleLog" "$consoleLog.1"
+  : > "$consoleLog"
+  echo "Starting the web UI on port ${WEB_UI_PORT:-8080}..."
+  DATA_DIR="$PWD" CONSOLE_LOG="$consoleLog" SERVER_VERSION_SETTING="$requestedVersion" bds-web &
+  helperPids+=($!)
+fi
+
+# The web UI queues level.dat changes, such as experiments, because the server overwrites level.dat while it runs
+applyLevelEdits() {
+  if [[ -f .level-dat-edits.json ]]; then
+    DATA_DIR="$PWD" bds-web apply-level-edits || true
+  fi
+}
+
+# The web UI creates this file before it stops the server to have it started again. When the file
+# contains "update", this script runs again from the start, which downloads a newer server version.
+restartFlag="$PWD/.restart-requested"
+updateRequested=false
+rm -f "$restartFlag"
+
+applyLevelEdits
 echo "Starting Bedrock server..."
 if (( ${#helperPids[@]} == 0 )); then
   exec mc-server-runner "${mcServerRunnerArgs[@]}" "${serverCmd[@]}"
 fi
 
-# Stay in the foreground so the helpers can be stopped and the forwards removed after the server stops.
+# Stay in the foreground so the helpers can be stopped and the forwards removed after the server stops,
+# and so the output can be copied to the console log for the web UI.
 # entrypoint-demoter stops the server by writing "stop" to stdin, which mc-server-runner
 # inherits from this script. The trap keeps a stray TERM/INT from ending this script
 # before the server has finished saving; bash runs it only after the server exits.
 trap 'true' TERM INT
-serverRc=0
-mc-server-runner "${mcServerRunnerArgs[@]}" "${serverCmd[@]}" || serverRc=$?
+while :; do
+  serverRc=0
+  if [[ -n $consoleLog ]]; then
+    # tee -i ignores SIGINT, so a Ctrl-C in an attached terminal cannot break the pipe while the server saves
+    set +e
+    mc-server-runner "${mcServerRunnerArgs[@]}" "${serverCmd[@]}" 2>&1 | tee -i -a "$consoleLog"
+    serverRc=${PIPESTATUS[0]}
+    set -e
+  else
+    mc-server-runner "${mcServerRunnerArgs[@]}" "${serverCmd[@]}" || serverRc=$?
+  fi
+  if [[ ! -f $restartFlag ]]; then
+    break
+  fi
+  restartMode=$(<"$restartFlag")
+  rm -f "$restartFlag"
+  if [[ $restartMode == update* ]]; then
+    updateRequested=true
+    break
+  fi
+  applyLevelEdits
+  echo "Restarting Bedrock server..." | tee -a "${consoleLog:-/dev/null}"
+done
 kill "${helperPids[@]}" 2>/dev/null || true
 wait "${helperPids[@]}" 2>/dev/null || true
 if isTrue "${ENABLE_UPNP}"; then
   upnp-ports delete || true
+fi
+if [[ $updateRequested == true ]]; then
+  if (( ${#initialEnv[@]} > 0 )); then
+    echo "Updating Bedrock server: starting the container setup again..."
+    exec env -i "${initialEnv[@]}" "$0" "$@"
+  fi
+  logError "cannot run the setup again to update the server; restart the container instead"
+  exit 1
 fi
 exit "$serverRc"

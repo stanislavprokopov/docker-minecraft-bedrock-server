@@ -1,0 +1,25 @@
+{{define "content"}}
+<h2>Game rules</h2>
+{{if .Error}}
+<p class="error">{{.Error}}</p>
+<a href="/gamerules" role="button" class="outline">Try again</a>
+{{else}}
+<p class="muted">Changes are sent to the running server right away with <code>gamerule</code> and are saved with the world.</p>
+<div class="rules">
+  {{range .Rules}}
+  <form hx-post="/gamerules" hx-trigger="change" hx-target="find .msg" hx-swap="outerHTML" class="rule">
+    <input type="hidden" name="name" value="{{.Name}}">
+    {{if eq .Kind "bool"}}
+      <label><input type="checkbox" role="switch" name="value" value="true" {{if eq .Value "true"}}checked{{end}}> {{.Name}}</label>
+      <input type="hidden" name="value" value="false">
+    {{else if eq .Kind "int"}}
+      <label>{{.Name}} <input type="number" name="value" value="{{.Value}}" class="small-input"></label>
+    {{else}}
+      <label>{{.Name}} <input type="text" name="value" value="{{.Value}}" class="small-input"></label>
+    {{end}}
+    <span class="msg"></span>
+  </form>
+  {{end}}
+</div>
+{{end}}
+{{end}}

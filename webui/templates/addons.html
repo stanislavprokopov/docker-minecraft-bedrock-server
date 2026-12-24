@@ -1,0 +1,25 @@
+{{define "content"}}
+<h2>Add-ons</h2>
+<form method="post" action="/addons/upload" enctype="multipart/form-data">
+  <fieldset role="group">
+    <input type="file" name="files" accept=".mcaddon,.mcpack,.zip" multiple required>
+    <button type="submit">Install</button>
+  </fieldset>
+  <small class="muted">
+    <code>.mcaddon</code>, <code>.mcpack</code> or <code>.zip</code>, up to {{.MaxUploadMB}} MiB.
+    Behavior packs go to <code>development_behavior_packs</code>, resource packs to <code>development_resource_packs</code>,
+    and both are enabled in the world <strong>{{.Level}}</strong>. A pack with the same UUID is replaced.
+  </small>
+</form>
+
+{{range .Results}}
+<article class="result">
+  <strong>{{.File}}</strong>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  {{range .Packs}}<p class="ok">Installed {{.Kind}} pack <strong>{{.Name}}</strong> {{.VersionText}} in <code>{{.Dir}}</code>{{if .BetaAPIs}} · <span class="warn">uses beta script APIs: turn on the <a href="/world">“Beta APIs” experiment</a></span>{{end}}</p>{{end}}
+  {{range .Warnings}}<p class="warn">{{.}}</p>{{end}}
+</article>
+{{end}}
+
+{{template "packs" .}}
+{{end}}

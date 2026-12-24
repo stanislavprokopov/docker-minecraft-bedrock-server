@@ -1,0 +1,14 @@
+{{define "content"}}
+<article class="login">
+  <h2>Bedrock server</h2>
+  <form method="post" action="/login" hx-boost="false">
+    <label>Password
+      <input type="password" name="password" autocomplete="current-password" required autofocus
+        {{if .Error}}aria-invalid="true"{{end}}>
+    </label>
+    {{if .Error}}<small class="error">{{.Error}}</small>{{end}}
+    <button type="submit">Sign in</button>
+  </form>
+  <small>The password is <code>WEB_UI_PASSWORD</code>, or the generated one in <code>/data/.web-ui-password</code>.</small>
+</article>
+{{end}}

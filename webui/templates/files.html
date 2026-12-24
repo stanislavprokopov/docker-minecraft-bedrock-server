@@ -1,0 +1,50 @@
+{{define "content"}}
+<nav aria-label="breadcrumb">
+  <ul>{{range .Breadcrumbs}}<li><a href="/files?path={{.Path}}">{{.Name}}</a></li>{{end}}</ul>
+</nav>
+{{if .Flash}}<p class="ok">{{.Flash}}</p>{{end}}
+{{if .FlashError}}<p class="error">{{.FlashError}}</p>{{end}}
+
+<div class="grid toolbar">
+  <form method="post" action="/files/upload?path={{.Path}}" enctype="multipart/form-data">
+    <fieldset role="group">
+      <input type="file" name="files" multiple required>
+      <button type="submit">Upload</button>
+    </fieldset>
+    <small class="muted">Up to {{.MaxUploadMB}} MiB. Existing files with the same name are replaced. To install add-ons, use <a href="/addons">Add-ons</a>.</small>
+  </form>
+  <form method="post" action="/files/mkdir">
+    <input type="hidden" name="path" value="{{.Path}}">
+    <fieldset role="group">
+      <input type="text" name="name" placeholder="New folder" required>
+      <button type="submit" class="secondary">Create</button>
+    </fieldset>
+  </form>
+</div>
+
+<table class="striped files">
+  <thead><tr><th>Name</th><th>Size</th><th>Modified</th><th></th></tr></thead>
+  <tbody>
+  {{with .Parent}}<tr><td colspan="4"><a href="/files?path={{.}}">..</a></td></tr>{{end}}
+  {{range .Entries}}
+  <tr>
+    {{if .IsDir}}
+    <td><a href="/files?path={{.Path}}">{{.Name}}/</a></td><td></td>
+    {{else}}
+    <td><a href="/files/edit?path={{.Path}}">{{.Name}}</a></td><td>{{bytes .Size}}</td>
+    {{end}}
+    <td>{{time .ModTime}}</td>
+    <td class="actions">
+      {{if not .IsDir}}<a href="/files/download?path={{.Path}}" hx-boost="false" download>Download</a>{{end}}
+      <form method="post" action="/files/delete" class="inline" hx-confirm="Delete {{.Name}}{{if .IsDir}} and everything in it{{end}}?">
+        <input type="hidden" name="path" value="{{.Path}}">
+        <button class="link danger">Delete</button>
+      </form>
+    </td>
+  </tr>
+  {{else}}
+  <tr><td colspan="4" class="muted">Empty folder</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}
