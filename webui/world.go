@@ -2,9 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -236,4 +241,130 @@ func (a *App) stopFor(mode string) error {
 		return fmt.Errorf("stopping the server: %w", err)
 	}
 	return nil
+}
+
+// ---- worlds ----
+
+func (a *App) worldsData(r *http.Request) map[string]any {
+	active := a.server.LevelName()
+	data := map[string]any{"Title": "Worlds", "Page": "worlds", "World": active, "Running": a.server.PID() != 0,
+		"MaxUploadMB": a.cfg.MaxUploadMB, "Flash": r.URL.Query().Get("flash"), "FlashError": r.URL.Query().Get("error")}
+	list, err := a.worlds.List(active)
+	if err != nil {
+		data["Error"] = err.Error()
+	}
+	data["Worlds"] = list
+	imp, err := a.worlds.Pending()
+	if err != nil {
+		data["Error"] = err.Error()
+	}
+	data["Import"] = imp
+	return data
+}
+
+func (a *App) handleWorlds(w http.ResponseWriter, r *http.Request) {
+	a.render(w, r, "worlds", a.worldsData(r))
+}
+
+func (a *App) worldsRedirect(w http.ResponseWriter, r *http.Request, flash string, err error) {
+	q := url.Values{}
+	if err != nil {
+		q.Set("error", err.Error())
+	} else {
+		q.Set("flash", flash)
+	}
+	http.Redirect(w, r, "/world/worlds?"+q.Encode(), http.StatusSeeOther)
+}
+
+// handleWorldUpload unpacks an uploaded world and either queues it to replace the current world or adds it
+// as a new folder in worlds/.
+func (a *App) handleWorldUpload(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, a.cfg.MaxUploadMB<<20)
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		a.worldsRedirect(w, r, "", fmt.Errorf("the upload failed: %w", err))
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		a.worldsRedirect(w, r, "", errors.New("choose a world file to upload"))
+		return
+	}
+	defer file.Close()
+	upload := filepath.Base(strings.ReplaceAll(header.Filename, "\\", "/"))
+	switch strings.ToLower(filepath.Ext(upload)) {
+	case ".mcworld", ".zip":
+	default:
+		a.worldsRedirect(w, r, "", errors.New("only .mcworld and .zip files can be imported"))
+		return
+	}
+
+	tmpDir := filepath.Join(a.cfg.DataDir, ".tmp")
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		a.worldsRedirect(w, r, "", err)
+		return
+	}
+	tmp, err := os.CreateTemp(tmpDir, "world-upload-*.zip")
+	if err != nil {
+		a.worldsRedirect(w, r, "", err)
+		return
+	}
+	defer os.Remove(tmp.Name())
+	_, err = io.Copy(tmp, file)
+	tmp.Close()
+	if err != nil {
+		a.worldsRedirect(w, r, "", err)
+		return
+	}
+
+	u, err := a.worlds.Unpack(tmp.Name(), upload)
+	if err != nil {
+		a.worldsRedirect(w, r, "", err)
+		return
+	}
+	defer u.Cleanup()
+	warn := ""
+	if len(u.Warnings) > 0 {
+		warn = " (" + strings.Join(u.Warnings, "; ") + ")"
+	}
+
+	if r.FormValue("mode") == "new" {
+		name := strings.TrimSpace(r.FormValue("name"))
+		if name == "" {
+			name = u.SuggestedName(upload)
+		}
+		folder, err := a.worlds.AddNew(u, name)
+		if err != nil {
+			a.worldsRedirect(w, r, "", err)
+			return
+		}
+		a.log.Info("world added from web UI", "file", upload, "folder", folder, "remote", r.RemoteAddr)
+		a.worldsRedirect(w, r, fmt.Sprintf("Added the world as worlds/%s. To play it, set LEVEL_NAME to %q and recreate the container.%s", folder, folder, warn), nil)
+		return
+	}
+
+	active := a.server.LevelName()
+	if _, err := a.worlds.QueueReplace(u, active, upload); err != nil {
+		a.worldsRedirect(w, r, "", err)
+		return
+	}
+	a.log.Info("world replacement queued from web UI", "file", upload, "world", active, "remote", r.RemoteAddr)
+	a.worldsRedirect(w, r, fmt.Sprintf("%s is ready to replace the world %q when the server restarts.%s", upload, active, warn), nil)
+}
+
+func (a *App) handleWorldImportCancel(w http.ResponseWriter, r *http.Request) {
+	err := a.worlds.CancelReplace()
+	if err == nil {
+		a.log.Info("queued world replacement cancelled from web UI", "remote", r.RemoteAddr)
+	}
+	a.worldsRedirect(w, r, "The uploaded world was discarded.", err)
+}
+
+func (a *App) handleWorldDelete(w http.ResponseWriter, r *http.Request) {
+	folder := r.PostFormValue("folder")
+	err := a.worlds.Delete(folder, a.server.LevelName())
+	if err == nil {
+		a.log.Info("world deleted from web UI", "folder", folder, "remote", r.RemoteAddr)
+	}
+	a.worldsRedirect(w, r, "Deleted the world "+folder+".", err)
 }

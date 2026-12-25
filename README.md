@@ -403,6 +403,7 @@ With `ENABLE_WEB_UI=true`, the container serves a web dashboard on port 8080 (`W
 - **Files**: browse, edit, upload, download and delete files in `/data`. Text files up to 2 MiB can be edited.
 - **Add-ons**: upload `.mcaddon`, `.mcpack` or `.zip` files. Behavior packs are extracted to `development_behavior_packs`, resource packs to `development_resource_packs`, and both are enabled in the world's `world_behavior_packs.json` and `world_resource_packs.json`. Packs with the same UUID are replaced, so uploading a new version updates a pack. Packs can be enabled, disabled and deleted. The page also shows the packs that the server loaded or rejected at its last start.
 - **World**: switch the world's experiments, such as "Beta APIs" for add-ons that use beta script APIs, and view and change the values in the world's `level.dat`. The list of experiments is read from the installed server, so it follows server updates. Game drops of earlier years are listed separately because they have most likely been released.
+- **Worlds**: upload an `.mcworld` or a `.zip` of a world folder, either to replace the current world or as another folder in `worlds/`. A replacement is swapped in when the server restarts, and the replaced world is moved to `/data/world-backups/`. The server plays the folder named by `LEVEL_NAME`, so another folder is used only after `LEVEL_NAME` is changed. Worlds that are not in use can be deleted.
 - **Update notice**: the dashboard shows when a newer server version is available, checked every 6 hours with the same download index the container uses at startup. With `VERSION` set to `LATEST` or `PREVIEW`, **Update now** stops the server and runs the container's setup again, which downloads and starts the new version without restarting the container; with a fixed version, the notice says which `VERSION` to set.
 - **Restart server**: a button on the dashboard and the add-ons and world pages stops the server and starts it again inside the container, without restarting the container.
 
@@ -440,6 +441,7 @@ How it works:
 - Packs that use beta script APIs need the "Beta APIs" experiment in the world; the add-on page warns about these.
 - The server rewrites `level.dat` while it runs, so changes to experiments and other `level.dat` values are queued in `/data/.level-dat-edits.json` and written to `level.dat` just before the server starts again. The previous file is kept as `level.dat.bak`. Queued changes can be discarded until then.
 - A world that has used experiments stays marked as experimental, as it does in the game.
+- Uploads are limited by `WEB_UI_MAX_UPLOAD_MB`; raise it for large worlds. Old worlds in `/data/world-backups/` are not deleted automatically.
 
 Security:
 

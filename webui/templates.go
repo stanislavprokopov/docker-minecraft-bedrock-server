@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-var pages = []string{"login", "dashboard", "console", "gamerules", "files", "edit", "addons", "world", "leveldat"}
+var pages = []string{"login", "dashboard", "console", "gamerules", "files", "edit", "addons", "world", "leveldat", "worlds"}
 
 // Templates holds one template set per page; each set contains the layout and the shared partials.
 type Templates struct {

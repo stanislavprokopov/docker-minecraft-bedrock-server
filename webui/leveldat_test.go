@@ -131,7 +131,7 @@ func TestApplyWaitsForWorld(t *testing.T) {
 	dir := t.TempDir()
 	s := NewLevelStore(dir)
 	os.WriteFile(filepath.Join(dir, pendingEditsFile), []byte(`{"world":"New","edits":[{"path":["experiments","gametest"],"type":"byte","value":"1"}]}`), 0o644)
-	if code := applyLevelEdits(dir); code != 0 {
+	if code := prepareStart(dir); code != 0 {
 		t.Errorf("exit code %d for a world that does not exist yet", code)
 	}
 	if p, _ := s.Pending(); len(p.Edits) != 1 {
@@ -141,7 +141,7 @@ func TestApplyWaitsForWorld(t *testing.T) {
 	p := filepath.Join(dir, "worlds", "New", "level.dat")
 	os.MkdirAll(filepath.Dir(p), 0o755)
 	os.WriteFile(p, []byte("garbage!!"), 0o644)
-	if code := applyLevelEdits(dir); code != 1 {
+	if code := prepareStart(dir); code != 1 {
 		t.Errorf("exit code %d for a damaged level.dat", code)
 	}
 	if pe, _ := s.Pending(); len(pe.Edits) != 1 || pe.Error == "" {

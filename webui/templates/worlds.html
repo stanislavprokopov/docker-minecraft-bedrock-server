@@ -1,0 +1,55 @@
+{{define "content"}}
+{{template "world-tabs" .}}
+{{if .Flash}}<p class="ok">{{.Flash}}</p>{{end}}
+{{if .FlashError}}<p class="error">{{.FlashError}}</p>{{end}}
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+{{with .Import}}
+<article class="pending">
+  <header><strong>{{.Source}} replaces the world “{{.World}}” when the server restarts</strong>{{if .LevelName}} <span class="muted">(in the game: {{.LevelName}})</span>{{end}}</header>
+  <p class="muted">The current world is moved to <code>world-backups/</code> first. Uploaded {{time .QueuedAt}}.</p>
+  {{if .Error}}<p class="error">The last attempt failed: {{.Error}}</p>{{end}}
+  <div class="row">
+    {{if $.Running}}{{template "restart-button"}}{{else}}<span class="muted">The server is not running; the world is replaced when it starts.</span>{{end}}
+    <form method="post" action="/world/worlds/cancel" class="inline"><button class="small secondary outline">Discard upload</button></form>
+  </div>
+</article>
+{{end}}
+
+<h3>Upload a world</h3>
+<form method="post" action="/world/worlds/upload" enctype="multipart/form-data" class="world-upload">
+  <fieldset>
+    <label><input type="radio" name="mode" value="replace" checked> Replace the current world, <strong>{{.World}}</strong></label>
+    <label><input type="radio" name="mode" value="new"> Add as another world folder named
+      <input type="text" name="name" placeholder="the world's own name" class="small-input wide" maxlength="64"></label>
+  </fieldset>
+  <fieldset role="group">
+    <input type="file" name="file" accept=".mcworld,.zip" required>
+    <button type="submit">Upload</button>
+  </fieldset>
+  <small class="muted">An <code>.mcworld</code> exported from the game, or a <code>.zip</code> of a world folder (the folder with <code>level.dat</code> and <code>db</code>), up to {{.MaxUploadMB}} MiB.
+    The server plays the world in <code>worlds/</code> named by <code>LEVEL_NAME</code>, so another folder is only used after you set <code>LEVEL_NAME</code> to its name.</small>
+</form>
+
+<h3>Worlds</h3>
+<table class="striped">
+  <thead><tr><th>Folder</th><th>Name in the game</th><th>Size</th><th>Saved</th><th></th></tr></thead>
+  <tbody>
+  {{range .Worlds}}
+  <tr>
+    <td><a href="/files?path=worlds/{{.Folder}}"><code>{{.Folder}}</code></a> {{if .Active}}<span class="badge state-running">current</span>{{end}}</td>
+    <td>{{if .Valid}}{{.LevelName}}{{else}}<span class="warn">no readable level.dat</span>{{end}}</td>
+    <td>{{bytes .Size}}</td>
+    <td>{{if not .ModTime.IsZero}}{{time .ModTime}}{{end}}</td>
+    <td>{{if not .Active}}
+      <form method="post" action="/world/worlds/delete" class="inline" hx-confirm="Delete the world {{.Folder}} and all its files?">
+        <input type="hidden" name="folder" value="{{.Folder}}">
+        <button class="link danger">Delete</button>
+      </form>{{end}}</td>
+  </tr>
+  {{else}}
+  <tr><td colspan="5" class="muted">No worlds yet; the server creates its world when it first starts.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}

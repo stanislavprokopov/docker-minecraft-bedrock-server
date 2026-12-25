@@ -661,10 +661,11 @@ if isTrue "${ENABLE_WEB_UI}"; then
   helperPids+=($!)
 fi
 
-# The web UI queues level.dat changes, such as experiments, because the server overwrites level.dat while it runs
+# The web UI queues an uploaded world that replaces the current one, and level.dat changes such as experiments,
+# because the server keeps its world open and overwrites level.dat while it runs
 applyLevelEdits() {
-  if [[ -f .level-dat-edits.json ]]; then
-    DATA_DIR="$PWD" bds-web apply-level-edits || true
+  if [[ -f .level-dat-edits.json || -f .world-import.json ]]; then
+    DATA_DIR="$PWD" bds-web prepare-start || true
   fi
 }
 

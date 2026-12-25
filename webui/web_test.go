@@ -244,6 +244,7 @@ func newTestApp(t *testing.T, dir string) *App {
 		files:     files,
 		addons:    NewAddons(dir, server),
 		level:     NewLevelStore(dir),
+		worlds:    NewWorlds(dir),
 		catalog:   NewExperimentCatalog(server, slog.New(slog.NewTextHandler(io.Discard, nil))),
 		updates:   &UpdateChecker{Setting: "LATEST", server: server},
 		sessions:  NewSessions(),

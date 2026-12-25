@@ -19,7 +19,7 @@
       <li><a href="/" {{if eq .Page "dashboard"}}aria-current="page"{{end}}>Dashboard</a></li>
       <li><a href="/console" {{if eq .Page "console"}}aria-current="page"{{end}}>Console</a></li>
       <li><a href="/gamerules" {{if eq .Page "gamerules"}}aria-current="page"{{end}}>Game rules</a></li>
-      <li><a href="/world" {{if or (eq .Page "world") (eq .Page "leveldat")}}aria-current="page"{{end}}>World</a></li>
+      <li><a href="/world" {{if or (eq .Page "world") (eq .Page "leveldat") (eq .Page "worlds")}}aria-current="page"{{end}}>World</a></li>
       <li><a href="/files" {{if or (eq .Page "files") (eq .Page "edit")}}aria-current="page"{{end}}>Files</a></li>
       <li><a href="/addons" {{if eq .Page "addons"}}aria-current="page"{{end}}>Add-ons</a></li>
       <li><form method="post" action="/logout" class="inline"><button class="outline secondary small">Sign out</button></form></li>

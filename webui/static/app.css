@@ -390,3 +390,14 @@ article.update-notice {
   border-left: 4px solid #2e8b57;
   margin-bottom: 1rem;
 }
+
+.world-upload fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+input.small-input.wide {
+  width: 16rem;
+}

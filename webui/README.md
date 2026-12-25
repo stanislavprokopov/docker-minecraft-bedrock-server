@@ -16,9 +16,10 @@ It is a single Go binary using only the standard library, with `html/template` p
 | `files.go` | file manager confined to `/data` with `os.Root` |
 | `addons.go` | installs `.mcaddon` / `.mcpack` archives and edits the world pack files |
 | `nbt/` | reads and writes Bedrock's little-endian NBT and the `level.dat` header |
-| `leveldat.go` | queue of `level.dat` changes, the `apply-level-edits` command, the viewer tree |
+| `leveldat.go` | queue of `level.dat` changes, applying them before the server starts, the viewer tree |
 | `experiments.go` | experiments, and the list of experiment names read from the installed server binary |
 | `updates.go` | looks up the newest server version for the update notice |
+| `worlds.go` | world upload: unpacks `.mcworld` / `.zip`, queues a replacement, swaps it in before the server starts |
 | `world.go` | experiments and `level.dat` pages, server restart |
 | `handlers.go`, `templates.go`, `templates/` | pages and partials |
 
@@ -26,7 +27,8 @@ It is a single Go binary using only the standard library, with `html/template` p
 
 The server keeps `level.dat` in memory and writes it back when it saves, so the web UI never writes it while the
 server runs. Changes are queued in `/data/.level-dat-edits.json`, and `bedrock-entry.sh` runs
-`bds-web apply-level-edits` before each server start.
+`bds-web prepare-start` before each server start. It also swaps in an uploaded world that replaces the current one
+(queued in `/data/.world-import.json`, unpacked in `/data/.world-import/`), before the level.dat changes.
 
 **Restart server** creates `/data/.restart-requested` and sends `stop`. When the server has stopped,
 `bedrock-entry.sh` sees the file, applies the queued changes and starts the server again in the same container.

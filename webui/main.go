@@ -44,6 +44,7 @@ type App struct {
 	files     *FileStore
 	addons    *Addons
 	level     *LevelStore
+	worlds    *Worlds
 	catalog   *ExperimentCatalog
 	updates   *UpdateChecker
 	sessions  *Sessions
@@ -52,8 +53,8 @@ type App struct {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "apply-level-edits" {
-		os.Exit(applyLevelEdits(envOr("DATA_DIR", "/data")))
+	if len(os.Args) > 1 && os.Args[1] == "prepare-start" {
+		os.Exit(prepareStart(envOr("DATA_DIR", "/data")))
 	}
 	cfg := Config{
 		Addr:        envOr("WEB_UI_ADDRESS", ":"+envOr("WEB_UI_PORT", "8080")),
@@ -106,6 +107,7 @@ func run(cfg Config, log *slog.Logger) error {
 		files:     files,
 		addons:    NewAddons(cfg.DataDir, server),
 		level:     NewLevelStore(cfg.DataDir),
+		worlds:    NewWorlds(cfg.DataDir),
 		catalog:   NewExperimentCatalog(server, log),
 		updates:   NewUpdateChecker(server, log),
 		sessions:  NewSessions(),
@@ -178,6 +180,10 @@ func (a *App) routes() http.Handler {
 	auth.HandleFunc("POST /world/discard", a.handleDiscardEdits)
 	auth.HandleFunc("GET /world/pending", a.handlePendingEdits)
 	auth.HandleFunc("GET /world/leveldat", a.handleLevelDat)
+	auth.HandleFunc("GET /world/worlds", a.handleWorlds)
+	auth.HandleFunc("POST /world/worlds/upload", a.handleWorldUpload)
+	auth.HandleFunc("POST /world/worlds/cancel", a.handleWorldImportCancel)
+	auth.HandleFunc("POST /world/worlds/delete", a.handleWorldDelete)
 	auth.HandleFunc("POST /world/leveldat/set", a.handleSetLevelValue)
 
 	auth.HandleFunc("POST /server/restart", a.handleRestart)
@@ -206,8 +212,25 @@ func cacheStatic(next http.Handler) http.Handler {
 	})
 }
 
-// applyLevelEdits writes the queued level.dat changes; the entry script runs it before each server start.
-// A failure is reported but does not stop the server from starting.
+// prepareStart applies what the web UI queued while the server ran: an uploaded world that replaces a world,
+// then level.dat changes. The entry script runs it before each server start. A failure is reported but does
+// not stop the server from starting.
+func prepareStart(dataDir string) int {
+	rc := 0
+	imp, backup, err := NewWorlds(dataDir).ApplyPending()
+	switch {
+	case err != nil:
+		fmt.Fprintf(os.Stderr, "Could not replace the world with the one uploaded in the web UI: %v\n", err)
+		rc = 1
+	case imp != nil && backup != "":
+		fmt.Printf("Replaced the world %q with %s from the web UI; the previous world was moved to %s\n", imp.World, imp.Source, backup)
+	case imp != nil:
+		fmt.Printf("Installed %s from the web UI as the world %q\n", imp.Source, imp.World)
+	}
+	return max(rc, applyLevelEdits(dataDir))
+}
+
+// applyLevelEdits writes the queued level.dat changes.
 func applyLevelEdits(dataDir string) int {
 	p, path, err := NewLevelStore(dataDir).ApplyPending()
 	if err != nil {

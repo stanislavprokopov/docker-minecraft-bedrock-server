@@ -17,7 +17,7 @@ import (
 )
 
 // The server keeps level.dat in memory and writes it back when it saves the world, so a change made while it
-// runs would be lost. Changes are therefore queued in pendingEditsFile and applied by "bds-web apply-level-edits",
+// runs would be lost. Changes are therefore queued in pendingEditsFile and applied by "bds-web prepare-start",
 // which the entry script runs before each server start.
 const (
 	pendingEditsFile = ".level-dat-edits.json"

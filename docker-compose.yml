@@ -1,0 +1,43 @@
+# Builds the image from this repository and runs a Bedrock server with the web UI, for development and testing.
+# To run the published image instead, see the files in examples/.
+#
+#   docker compose up --build -d     # build and start
+#   docker compose logs -f           # follow the output
+#   docker attach <container>        # server console; detach with Ctrl-P Ctrl-Q
+#   docker compose down              # stop; the world stays in the "data" volume
+#
+# Settings can be put in a .env file next to this one, for example:
+#   HOST_IP=192.168.1.10
+#   WEB_UI_PASSWORD=change me
+services:
+  bds:
+    build: .
+    image: minecraft-bedrock-server:local
+    environment:
+      EULA: "TRUE"
+      # NetherNet UDP ports. With HOST_IP set to the Docker host's LAN address (an IP, not a name) the server
+      # advertises "<HOST_IP>:19140-19155:19140-19155"; without it, it only binds the ports.
+      SERVER_PORT: 19132
+      SERVER_PORT_V6: 19133
+      SERVER_UDP_PORTS: "${HOST_IP:+${HOST_IP}:19140-19155:}19140-19155"
+      ENABLE_WEB_UI: "true"
+      # when empty, a password is generated, logged and saved to /data/.web-ui-password
+      WEB_UI_PASSWORD: "${WEB_UI_PASSWORD:-}"
+      # optional features, see the README:
+      ENABLE_MDNS: "true"            # needs the host's D-Bus socket, see examples/docker-compose-mdns.yml
+      ENABLE_UPNP: "true"            # see examples/docker-compose-upnp.yml
+      ALLOW_LIST_USERS: false
+      ALLOW_CHEATS: false
+    ports:
+      - "19132:19132/tcp"
+      - "19140-19155:19140-19155/udp"
+      # web UI; it uses plain HTTP, so keep it on the LAN
+      - "8080:8080/tcp"
+    volumes:
+      - data:/data
+      - /var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket
+    restart: unless-stopped
+    stdin_open: true
+    tty: true
+volumes:
+  data:
