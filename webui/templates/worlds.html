@@ -41,7 +41,8 @@
     <td>{{if .Valid}}{{.LevelName}}{{else}}<span class="warn">no readable level.dat</span>{{end}}</td>
     <td>{{bytes .Size}}</td>
     <td>{{if not .ModTime.IsZero}}{{time .ModTime}}{{end}}</td>
-    <td>{{if not .Active}}
+    <td class="nowrap"><a href="/world/worlds/download?folder={{.Folder}}" hx-boost="false" download>Download</a>
+      {{if not .Active}}
       <form method="post" action="/world/worlds/delete" class="inline" hx-confirm="Delete the world {{.Folder}} and all its files?">
         <input type="hidden" name="folder" value="{{.Folder}}">
         <button class="link danger">Delete</button>
@@ -52,4 +53,5 @@
   {{end}}
   </tbody>
 </table>
+<small class="muted">Download gives an <code>.mcworld</code> that the game opens as a new world. The world the server is playing is copied with <code>save hold</code>, so the server keeps running.</small>
 {{end}}

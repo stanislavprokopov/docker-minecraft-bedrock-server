@@ -184,6 +184,7 @@ func (a *App) routes() http.Handler {
 	auth.HandleFunc("POST /world/worlds/upload", a.handleWorldUpload)
 	auth.HandleFunc("POST /world/worlds/cancel", a.handleWorldImportCancel)
 	auth.HandleFunc("POST /world/worlds/delete", a.handleWorldDelete)
+	auth.HandleFunc("GET /world/worlds/download", a.handleWorldDownload)
 	auth.HandleFunc("POST /world/leveldat/set", a.handleSetLevelValue)
 
 	auth.HandleFunc("POST /server/restart", a.handleRestart)

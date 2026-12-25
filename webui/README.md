@@ -20,6 +20,7 @@ It is a single Go binary using only the standard library, with `html/template` p
 | `experiments.go` | experiments, and the list of experiment names read from the installed server binary |
 | `updates.go` | looks up the newest server version for the update notice |
 | `worlds.go` | world upload: unpacks `.mcworld` / `.zip`, queues a replacement, swaps it in before the server starts |
+| `worlddownload.go` | world download as `.mcworld`; a running world is snapshotted between `save hold` and `save resume` |
 | `world.go` | experiments and `level.dat` pages, server restart |
 | `handlers.go`, `templates.go`, `templates/` | pages and partials |
 

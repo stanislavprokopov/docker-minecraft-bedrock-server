@@ -401,3 +401,7 @@ article.update-notice {
 input.small-input.wide {
   width: 16rem;
 }
+
+td.nowrap {
+  white-space: nowrap;
+}
