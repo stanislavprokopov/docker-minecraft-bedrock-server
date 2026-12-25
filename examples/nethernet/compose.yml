@@ -6,12 +6,15 @@ services:
       TRANSPORT: "nethernet"
       # Bind-only (network_mode: host, or when BDS already listens on a reachable address):
       # SERVER_UDP_PORTS: "19140-19155"
-      # Advertised mapping behind Docker bridge / extra NAT: <reachable-ip>:external-udp:internal-udp
-      # (IPv4 or IPv6 literal, not a hostname)
+      # Behind a Docker bridge network or extra NAT, also set the address that clients use
+      # (IPv4 or IPv6 literal, not a hostname):
+      # SERVER_PUBLIC_IP: "<reachable-ip>"
+      # SERVER_UDP_PORTS: "19140-19155"
+      # you may use the literal string <public_ip>, which will be replaced with your public IP
+      # from https://www.ipify.org/ on startup
+      # SERVER_PUBLIC_IP: "<public_ip>"
+      # BDS before 1.26.70 takes the address as a prefix instead:
       # SERVER_UDP_PORTS: "<reachable-ip>:19140-19155:19140-19155"
-      # you may use the literal string <public_ip>, which will be replaced with your public ip from
-      # curl ifconfig.me on startup
-      # SERVER_UDP_PORTS: "<public_ip>:19140-19155:19140-19155"
     ports:
       - "19132:19132/tcp"
       - "19140-19155:19140-19155/udp"

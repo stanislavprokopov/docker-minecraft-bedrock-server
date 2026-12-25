@@ -10,11 +10,12 @@ Bedrock Dedicated Server (BDS) version 1.26.50 and later uses the newer NetherNe
 Clients connect to TCP port 19132 first. Then each client uses a UDP port for gameplay.
 
 The following starts a server on a LAN. Replace `192.168.1.10` with the IP address of the Docker host.
-Alternatively, you can use `<public_ip>` in place of an ip address to resolve to your public ip at startup.
+Alternatively, you can use `<public_ip>` in place of the IP address to resolve to your public IP at startup.
+With BDS versions before 1.26.70, put the address in `SERVER_UDP_PORTS` instead: `SERVER_UDP_PORTS="192.168.1.10:19140-19155:19140-19155"`.
 
 ```bash
 docker run -d -it -e EULA=TRUE \
-  -e SERVER_UDP_PORTS="192.168.1.10:19140-19155:19140-19155" \
+  -e SERVER_PUBLIC_IP="192.168.1.10" -e SERVER_UDP_PORTS="19140-19155" \
   -p 19132:19132/tcp -p 19140-19155:19140-19155/udp \
   -v mc-bedrock-data:/data itzg/minecraft-bedrock-server
 ```
@@ -117,6 +118,7 @@ Typically, each property is configured instead by the UPPER_SNAKE_CASE equivalen
 - `SERVER_PORT_V6`
 - `SERVER_IP`
 - `SERVER_UDP_PORTS`
+- `SERVER_PUBLIC_IP`
 - `TRANSPORT`
 - `ENABLE_LAN_VISIBILITY`
 - `VIEW_DISTANCE`
@@ -174,7 +176,7 @@ For example, to configure a flat, creative server instead of the default use:
 ```bash
 docker run -d -it --name bds-flat-creative \
   -e EULA=TRUE -e LEVEL_TYPE=flat -e GAMEMODE=creative \
-  -e SERVER_UDP_PORTS="192.168.1.10:19140-19155:19140-19155" \
+  -e SERVER_PUBLIC_IP="192.168.1.10" -e SERVER_UDP_PORTS="19140-19155" \
   -p 19132:19132/tcp -p 19140-19155:19140-19155/udp itzg/minecraft-bedrock-server
 ```
 
@@ -199,15 +201,18 @@ With NetherNet, BDS uses these ports:
 
 BDS does not listen on UDP port 19132. If a client sends UDP packets to port 19132, the server does not reply.
 
-`TRANSPORT`, `SERVER_UDP_PORTS`, and `SERVER_IP` are mapped into `server.properties` the same way as the other keys on this list.
+`TRANSPORT`, `SERVER_UDP_PORTS`, `SERVER_PUBLIC_IP`, and `SERVER_IP` are mapped into `server.properties` the same way as the other keys on this list.
 
 ### Set the UDP port range
 
 During the handshake, BDS sends the client a list of addresses and UDP ports. The client must be able to reach one of these addresses.
 
 - With `network_mode: host`, BDS sends the addresses of the host. Set only the port range, for example `SERVER_UDP_PORTS: "19140-19155"`.
-- With a Docker bridge network, rootless networking or NAT, BDS can send addresses that the client cannot reach. Set the address that clients use, for example `SERVER_UDP_PORTS: "192.168.1.10:19140-19155:19140-19155"`.
-- IMPORTANT: to access over the internet you need to use the public ip in the `SERVER_UDP_PORTS`, and forward all the ports.
+- With a Docker bridge network, rootless networking or NAT, BDS can send addresses that the client cannot reach. Set the address that clients use in `SERVER_PUBLIC_IP` and only the range in `SERVER_UDP_PORTS`, for example `SERVER_PUBLIC_IP: "192.168.1.10"` and `SERVER_UDP_PORTS: "19140-19155"`.
+- BDS 1.26.70 and later add `server-public-ip` and log a warning for an IP prefix in `SERVER_UDP_PORTS` (`"192.168.1.10:19140-19155:19140-19155"`). Older versions only understand the prefix.
+- IMPORTANT: to access over the internet you need to use the public ip in `SERVER_PUBLIC_IP`, and forward all the ports.
+
+LAN discovery (the server appearing in the Friends tab) needs the client's broadcasts on UDP 7551 to reach BDS. With `network_mode: host` on Linux they do. With a bridge network, publish `7551:7551/udp`; whether broadcasts are passed on depends on the Docker setup, and Docker Desktop and other macOS or Windows VMs may not pass them. Joining with the address and port works without discovery.
 
 Use an IPv4 or IPv6 literal, not a hostname.
 
@@ -217,7 +222,7 @@ For an example, see [examples/nethernet/compose.yml](examples/nethernet/compose.
 
 ### Using placeholder for public IP
 
-Use one of the following placeholders in `SERVER_UDP_PORTS` to have the container resolve your public IP at startup using https://www.ipify.org/:
+Set `SERVER_PUBLIC_IP` to one of the following placeholders to have the container resolve your public IP at startup using https://www.ipify.org/. They also work in place of the IP prefix in `SERVER_UDP_PORTS`, for BDS versions before 1.26.70:
 - `<public_ip>` : resolves to either IPv4 or IPv6, whichever is resolved by the universal lookup 
 - `<public_ipv4>` : resolves to IPv4 only
 - `<public_ipv6>` : resolves to IPv6 only
@@ -297,7 +302,8 @@ services:
     environment:
       EULA: "TRUE"
       ENABLE_UPNP: "true"
-      SERVER_UDP_PORTS: "<upnp_ip>:19140-19155:19140-19155"
+      SERVER_PUBLIC_IP: "<upnp_ip>"
+      SERVER_UDP_PORTS: "19140-19155"
     stop_grace_period: 30s
     volumes:
       - data:/data
@@ -415,7 +421,8 @@ services:
       EULA: "TRUE"
       ENABLE_WEB_UI: "true"
       WEB_UI_PASSWORD: "change me"
-      SERVER_UDP_PORTS: "192.168.1.10:19140-19155:19140-19155"
+      SERVER_PUBLIC_IP: "192.168.1.10"
+      SERVER_UDP_PORTS: "19140-19155"
     ports:
       - "19132:19132/tcp"
       - "19140-19155:19140-19155/udp"
@@ -491,7 +498,7 @@ You can create a `named volume` and use it as:
 ```shell
 docker volume create mc-volume
 docker run -d -it --name mc-server -e EULA=TRUE \
-  -e SERVER_UDP_PORTS="192.168.1.10:19140-19155:19140-19155" \
+  -e SERVER_PUBLIC_IP="192.168.1.10" -e SERVER_UDP_PORTS="19140-19155" \
   -p 19132:19132/tcp -p 19140-19155:19140-19155/udp \
   -v mc-volume:/data itzg/minecraft-bedrock-server
 ```
@@ -685,9 +692,10 @@ services:
     environment:
       EULA: "TRUE"
       # NetherNet: replace 192.168.1.10 with the IP address of the Docker host
-      # If this server is meant to be accessible over the internet, and has a dynamic you
-      # can use "<public_ip>" in place of an ip address to resolve your public ip on startup
-      SERVER_UDP_PORTS: "192.168.1.10:19140-19155:19140-19155"
+      # If this server is meant to be accessible over the internet and has a dynamic IP, you
+      # can use "<public_ip>" in place of an IP address to resolve your public IP on startup
+      SERVER_PUBLIC_IP: "192.168.1.10"
+      SERVER_UDP_PORTS: "19140-19155"
     ports:
       # Note the newer NetherNet protocol uses different ports to RakNet
       - "19132:19132/tcp"

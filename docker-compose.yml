@@ -15,22 +15,27 @@ services:
     image: minecraft-bedrock-server:local
     environment:
       EULA: "TRUE"
-      # NetherNet UDP ports. With HOST_IP set to the Docker host's LAN address (an IP, not a name) the server
-      # advertises "<HOST_IP>:19140-19155:19140-19155"; without it, it only binds the ports.
+      # NetherNet: TCP SERVER_PORT for the handshake, then one UDP port per player from SERVER_UDP_PORTS.
+      # On a Docker bridge network the server only knows its container address, so set HOST_IP to the Docker
+      # host's LAN address (an IP, not a name); the server tells clients to connect to it.
       SERVER_PORT: 19132
       SERVER_PORT_V6: 19133
-      SERVER_UDP_PORTS: "${HOST_IP:+${HOST_IP}:19140-19155:}19140-19155"
+      SERVER_PUBLIC_IP: "${HOST_IP:-}"
+      SERVER_UDP_PORTS: "19140-19155"
       ENABLE_WEB_UI: "true"
       # when empty, a password is generated, logged and saved to /data/.web-ui-password
       WEB_UI_PASSWORD: "${WEB_UI_PASSWORD:-}"
       # optional features, see the README:
       ENABLE_MDNS: "true"            # needs the host's D-Bus socket, see examples/docker-compose-mdns.yml
       ENABLE_UPNP: "true"            # see examples/docker-compose-upnp.yml
-      ALLOW_LIST_USERS: false
+      # ALLOW_LIST_USERS takes player names; "false" there would be a player named false
+      ALLOW_LIST: "false"
       ALLOW_CHEATS: false
     ports:
       - "19132:19132/tcp"
       - "19140-19155:19140-19155/udp"
+      # LAN discovery (the Friends tab); works only when broadcasts reach the container, see the README
+      - "7551:7551/udp"
       # web UI; it uses plain HTTP, so keep it on the LAN
       - "8080:8080/tcp"
     volumes:

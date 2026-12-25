@@ -235,8 +235,29 @@ function manageServerUdpPorts() {
   fi
 }
 
+## Resolves SERVER_PUBLIC_IP when it is one of the placeholders that SERVER_UDP_PORTS accepts.
+## BDS 1.26.70 and later takes the address that clients use in server-public-ip.
+function manageServerPublicIp() {
+  local ip
+  case "$SERVER_PUBLIC_IP" in
+    "<upnp_ip>") ip="$(upnp-ports external-ip)" ;;
+    "<public_ip>") ip="$(curl -s https://api64.ipify.org)" ;;
+    "<public_ipv4>") ip="$(curl -s https://api.ipify.org)" ;;
+    "<public_ipv6>") ip="$(curl -s https://api6.ipify.org)" ;;
+    *) return ;;
+  esac
+  if [[ -z "$ip" ]]; then
+    logError "Unable to resolve public IP for ${SERVER_PUBLIC_IP}"
+    exit 1
+  fi
+  logInfo "Setting SERVER_PUBLIC_IP to ${ip} for ${SERVER_PUBLIC_IP}"
+  SERVER_PUBLIC_IP="$ip"
+  export SERVER_PUBLIC_IP
+}
+
 function manageProperties() {
   manageServerUdpPorts
+  manageServerPublicIp
 
   if [[ -n "$VARIABLES" ]]; then
     echo "Setting variables"

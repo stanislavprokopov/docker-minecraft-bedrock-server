@@ -58,6 +58,9 @@
   "server-udp-ports": {
     "env": "SERVER_UDP_PORTS"
   },
+  "server-public-ip": {
+    "env": "SERVER_PUBLIC_IP"
+  },
   "transport": {
     "env": "TRANSPORT",
     "allowed": ["raknet", "nethernet"]
