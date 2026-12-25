@@ -8,11 +8,16 @@
 #
 # Settings can be put in a .env file next to this one, for example:
 #   HOST_IP=192.168.1.10
+#   NETWORK_MODE=host
 #   WEB_UI_PASSWORD=change me
 services:
   bds:
     build: .
     image: minecraft-bedrock-server:local
+    # NETWORK_MODE=host in .env puts the container on the host's network: LAN discovery, mDNS and UPnP
+    # work, HOST_IP is not needed, and the ports below are ignored. Only on Linux; on macOS and Windows the
+    # "host" is Docker's VM. Default: bridge.
+    network_mode: "${NETWORK_MODE:-bridge}"
     environment:
       EULA: "TRUE"
       # NetherNet: TCP SERVER_PORT for the handshake, then one UDP port per player from SERVER_UDP_PORTS.
